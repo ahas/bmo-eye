@@ -4,9 +4,12 @@ Look at a video and answer a question about it, with what is said in it: a file 
 https address of a video file or of a page that holds one, YouTube, Instagram reels and the like.
 
 ```
-bmo use eye/watch --arg path=https://www.youtube.com/watch?v=… --arg question="무엇을 보도하는가?"
+bmo use eye/watch --arg path=https://www.youtube.com/watch?v=… --arg question="What does the report say?"
 ```
 
+- **The question is written in English.** One written in another language is put into English by the
+  platform's translator before a model reads it, never refused, and the answer still comes back in the
+  language the question was written in.
 - **Frames and speech are read apart.** A dozen frames go to a local engine node as pictures; the audio is
   read by faster-whisper on the speech node's CPU and put into the prompt with the frames.
 - **The frame budget is the node's reader:** a picture is about 300 tokens and seconds of CPU, so

@@ -29,8 +29,14 @@ settings name and the hosted backends, and the vision unit itself holds no weigh
 - **The caller's own model is the last rung,** and only when the look's `handOff` says it takes the input
   natively. That rung does not answer: it hands the source to the caller, which looks itself. A look that
   does not ask for it ends `failed` with every rung's reason where nothing else answered.
-- **A look is answered in the language it was asked in.** A document read by `read` is transcribed as it
-  stands, in its own language.
+- **A model is asked in English.** A question is written in English; one written in another language is put
+  into English by the gate's translator (`docs/engines.md`, 「The gate」) before any rung is asked, and the
+  look still runs where the gate cannot be reached, with the question as it was written. Nothing is refused
+  for its language, and the look keeps the question as the caller wrote it.
+- **A look is answered in the language it was asked in.** A question put into English carries the
+  instruction to answer in the language it was written in, so the answer comes back in that language. A
+  look that names no question is asked the mode's own English question and answered in English. A document
+  read by `read` is transcribed as it stands, in its own language.
 - **A mode refuses what it does not read** with 422 `unsupported-source`, naming the mode and the source.
 
 ## see: images
@@ -114,7 +120,8 @@ to encode, so a minute of video is answered from a dozen frames, not sixty: the 
 **Speech.** The audio track is extracted and read on the speech node's CPU by faster-whisper `large-v3` int8, in the
 video's language, with timestamps; `speech.text` is the transcript and `speech.model` names the model. A
 video with no audio, or with `speech: false`, answers `speech` null. The transcript goes into the prompt the
-frames are asked with, so the answer rests on what was said as well as on what was shown.
+frames are asked with, after the English question under an English label, so the answer rests on what was
+said as well as on what was shown; the transcript itself stands in the video's language.
 
 **The chain**
 

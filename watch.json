@@ -9,7 +9,7 @@
     },
     "question": {
       "type": "string",
-      "description": "What to ask about the video, in the language the answer should come back in."
+      "description": "What to ask about the video, written in English. A question in another language is put into English by the platform's translator before the model reads it, and the answer comes back in the language the question was written in."
     },
     "fps": {
       "type": "number",

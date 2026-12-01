@@ -9,7 +9,7 @@
     },
     "question": {
       "type": "string",
-      "description": "What to ask of the page. Left out, the whole page is transcribed as it stands."
+      "description": "What to ask of the page, written in English. A question in another language is put into English by the platform's translator before the model reads it, and the answer comes back in the language the question was written in. Left out, the whole page is transcribed as it stands."
     },
     "pages": {
       "type": "string",

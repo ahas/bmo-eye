@@ -69,7 +69,7 @@ struct Service {
 }
 
 async fn service_with(nodes: Vec<(&str, Reply)>, openrouter: Option<Reply>) -> Service {
-  service_on(nodes, openrouter, None).await
+  service_on(nodes, openrouter, None, None).await
 }
 
 /// A service whose one node is set up at an address nothing answers on.
@@ -77,13 +77,14 @@ async fn service_with_node_nobody_answers() -> Service {
   let unused = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
   let address = unused.local_addr().unwrap().to_string();
   drop(unused);
-  service_on(Vec::new(), None, Some(address)).await
+  service_on(Vec::new(), None, Some(address), None).await
 }
 
 async fn service_on(
   nodes: Vec<(&str, Reply)>,
   openrouter: Option<Reply>,
   silent_node: Option<String>,
+  gate: Option<String>,
 ) -> Service {
   static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
   let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
@@ -127,6 +128,12 @@ async fn service_on(
   };
   settings.hosted.gemini.enabled = false;
   settings.speech.enabled = false;
+  if let Some(address) = gate {
+    let token = dir.join("gate.token");
+    std::fs::write(&token, "gate-token").unwrap();
+    settings.gate.address = Some(format!("http://{address}"));
+    settings.gate.token_file = token.to_string_lossy().to_string();
+  }
   let store = Store::open(&dir).unwrap();
   let token = "test-token".to_string();
   let router = app(App {
@@ -788,4 +795,110 @@ fn the_hand_off_is_asked_where_the_record_reads_the_mode_s_material() {
     "a record naming no media is a run on a text-only model"
   );
   assert!(!asks_hand_off(Mode::See, &serde_json::json!({"holderName": "schedule"})));
+}
+
+/// A stand-in gate whose translator reads every original into the one English text given, keeping each body it was
+/// asked with.
+async fn stand_in_gate(english: &'static str) -> (String, Received) {
+  let received: Received = Arc::default();
+  let kept = received.clone();
+  let router = Router::new().route(
+    "/translations",
+    post(move |Json(body): Json<Value>| {
+      kept.lock().unwrap().push(body);
+      async move { Json(serde_json::json!({"readings": [{"text": english, "whole": true}]})) }
+    }),
+  );
+  let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+  let addr = listener.local_addr().unwrap();
+  tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+  (format!("{addr}"), received)
+}
+
+/// The text part of the first chat a stand-in was sent.
+fn asked_text(received: &Received) -> String {
+  let received = received.lock().unwrap();
+  received[0]["messages"][0]["content"]
+    .as_array()
+    .and_then(|parts| parts.iter().find(|part| part["type"] == "text"))
+    .and_then(|part| part["text"].as_str())
+    .unwrap_or_default()
+    .to_owned()
+}
+
+#[tokio::test]
+async fn a_korean_question_reaches_the_model_in_english_and_asks_for_a_korean_answer() {
+  // A Korean question, its syllables counted out rather than written into the test.
+  let korean: String = (0..6).map(|at| char::from_u32(0xac00 + at * 29).unwrap()).collect();
+  for mode in [Mode::See, Mode::Read] {
+    let (gate, translations) = stand_in_gate("What does the sign say?").await;
+    let chats: Received = Arc::default();
+    let kept = chats.clone();
+    let reply: Reply = Arc::new(move |body| {
+      kept.lock().unwrap().push(body.clone());
+      serde_json::json!({"choices": [{"message": {"content": "an answer"}, "finish_reason": "stop"}]})
+    });
+    let service = service_on(vec![("stand-in", reply)], None, None, Some(gate)).await;
+    let client = EyeClient::new(&service.base).with_token(&service.token);
+    let upload = client.upload(png(), "image/png").await.unwrap();
+    let look = client
+      .create(
+        &NewLook {
+          mode,
+          question: korean.clone(),
+          sources: vec![SourceRef::Upload {
+            upload_id: upload.id,
+          }],
+          options: NewOptions::default(),
+          labels: Default::default(),
+        },
+        30_000,
+      )
+      .await
+      .unwrap();
+
+    assert_eq!(look.state, "done", "{:?}", look.error);
+    assert_eq!(look.question, korean, "the look keeps the question as the caller wrote it");
+    assert_eq!(asked_text(&chats), "What does the sign say?\n\nAnswer in Korean.");
+    let asked = translations.lock().unwrap()[0].clone();
+    assert_eq!(asked["language"], "en");
+    assert_eq!(asked["originals"][0], korean.as_str());
+    let _ = std::fs::remove_dir_all(&service.dir);
+  }
+}
+
+#[tokio::test]
+async fn a_question_goes_as_written_where_no_gate_answers() {
+  let korean: String = (0..4).map(|at| char::from_u32(0xac00 + at * 31).unwrap()).collect();
+  let unused = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+  let silent = unused.local_addr().unwrap().to_string();
+  drop(unused);
+  let chats: Received = Arc::default();
+  let kept = chats.clone();
+  let reply: Reply = Arc::new(move |body| {
+    kept.lock().unwrap().push(body.clone());
+    serde_json::json!({"choices": [{"message": {"content": "an answer"}, "finish_reason": "stop"}]})
+  });
+  let service = service_on(vec![("stand-in", reply)], None, None, Some(silent)).await;
+  let client = EyeClient::new(&service.base).with_token(&service.token);
+  let upload = client.upload(png(), "image/png").await.unwrap();
+  let look = client
+    .create(
+      &NewLook {
+        mode: Mode::See,
+        question: korean.clone(),
+        sources: vec![SourceRef::Upload {
+          upload_id: upload.id,
+        }],
+        options: NewOptions::default(),
+        labels: Default::default(),
+      },
+      30_000,
+    )
+    .await
+    .unwrap();
+
+  assert_eq!(look.state, "done", "{:?}", look.error);
+  assert_eq!(asked_text(&chats), format!("{korean}\n\nAnswer in Korean."));
+  let _ = std::fs::remove_dir_all(&service.dir);
 }

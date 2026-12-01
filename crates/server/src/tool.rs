@@ -38,12 +38,13 @@ pub fn source_ref(word: &str) -> SourceRef {
   }
 }
 
-/// The question a mode asks where its caller asks none: the language of the answer is the question's.
+/// The question a mode asks where its caller asks none, in English as every question a model reads
+/// (`docs/modes.md`); its answer is English, and a document's transcription stands in its own language.
 pub fn default_question(mode: Mode) -> &'static str {
   match mode {
-    Mode::See => "이 그림을 보고 질문에 답하라.",
-    Mode::Read => "이 문서의 글자를 위에서 아래로 그대로 옮겨 적어라.",
-    Mode::Watch => "이 영상이 무엇을 보여 주고 무엇을 보도하는지 답하라.",
+    Mode::See => "Describe what this picture shows.",
+    Mode::Read => "Transcribe the text of this document from top to bottom, exactly as it stands.",
+    Mode::Watch => "Say what this video shows and what it reports.",
   }
 }
 

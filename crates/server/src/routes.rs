@@ -555,7 +555,7 @@ pub async fn run_look(app: Arc<App>, id: i64) {
 
 async fn prepare_and_answer(app: &Arc<App>, look: &Look, mode: Mode) -> Outcome {
   let settings = &app.settings;
-  let question = look.question.clone();
+  let question = crate::english::question(&settings.gate, &look.question, look.id).await;
   let _registered: Vec<SourceRef> = look
     .sources
     .iter()
@@ -679,18 +679,18 @@ async fn prepare_and_answer(app: &Arc<App>, look: &Look, mode: Mode) -> Outcome 
           let _ = std::fs::remove_file(&wav);
           match heard {
             Ok(s) => {
-              material.text = format!("{question}\n\n[음성 녹취]\n{}", s.text);
+              material.text = format!("{question}\n\n[Speech transcript]\n{}", s.text);
               material.speech = Some(s);
             }
             Err(e) => {
               eprintln!("bmo-eye: the speech of look {}: {e}", look.id);
-              material.text = format!("{question}\n\n[음성 녹취를 읽지 못했다: {e}]");
+              material.text = format!("{question}\n\n[The speech could not be transcribed: {e}]");
             }
           }
         }
         Err(e) => {
           eprintln!("bmo-eye: the audio of look {}: {e}", look.id);
-          material.text = format!("{question}\n\n[음성 녹취를 읽지 못했다: {e}]");
+          material.text = format!("{question}\n\n[The speech could not be transcribed: {e}]");
         }
       }
     }

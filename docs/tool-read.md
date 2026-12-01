@@ -8,6 +8,9 @@ bmo use eye/read --arg path=/home/…/scan.png
 
 - **The answer is the text itself,** top to bottom, with headings and list marks, and a table as markdown.
   Left out, the question transcribes the page as it stands; a question asks something of it instead.
+- **The question is written in English.** One written in another language is put into English by the
+  platform's translator before a model reads it, never refused, and the answer still comes back in the
+  language the question was written in.
 - **A PDF is read page by page.** `pages` narrows it (`1,3,5`), and the answer's `pages` carries one entry
   per page read.
 - **When no backend can answer:** the document is handed to you: the answer gives the question and the

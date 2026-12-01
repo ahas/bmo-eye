@@ -4,13 +4,16 @@ Look at one picture and answer a question about it. The picture is read by the l
 service's settings name, else a hosted backend (`docs/modes.md`), so nothing of the vision unit itself runs a model.
 
 Call it with a path on this machine — the path a room's message note names — and the question you want
-answered. The answer comes back in the language the question was asked in, with the backend and the node
-that answered it in the structured part.
+answered, in English. The answer comes back in the language the question was asked in, with the backend and
+the node that answered it in the structured part.
 
 ```
-bmo use eye/see --arg path=/home/…/image.jpg --arg question="무엇이 보이는가?"
+bmo use eye/see --arg path=/home/…/image.jpg --arg question="What does the sign say?"
 ```
 
+- **The question is written in English.** One written in another language is put into English by the
+  platform's translator before a model reads it, never refused, and the answer still comes back in the
+  language the question was written in.
 - **What it is good at:** a screenshot's fields and numbers, a photo of a sign or a receipt, a chart's
   largest bar. It describes; for a page of text use `eye/read`.
 - **What it costs:** a picture is about 300 tokens of the node's context and a few seconds of its CPU, and

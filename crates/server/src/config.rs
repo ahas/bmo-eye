@@ -23,6 +23,8 @@ pub struct Settings {
   pub speech: Speech,
   #[serde(default)]
   pub media: Media,
+  #[serde(default)]
+  pub gate: Gate,
 }
 
 fn default_listen() -> String {
@@ -238,6 +240,31 @@ impl Default for Settings {
       hosted: Hosted::default(),
       speech: Speech::default(),
       media: Media::default(),
+      gate: Gate::default(),
+    }
+  }
+}
+
+/// The gate whose translator puts a question into English (`docs/engines.md`, 「The gate」): its base address,
+/// none by default, and the file its bearer token stands in.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub struct Gate {
+  #[serde(default)]
+  pub address: Option<String>,
+  #[serde(default = "default_gate_token")]
+  pub token_file: String,
+}
+
+fn default_gate_token() -> String {
+  "~/.local/share/bmo/data/env/gate.token".into()
+}
+
+impl Default for Gate {
+  fn default() -> Self {
+    Gate {
+      address: None,
+      token_file: default_gate_token(),
     }
   }
 }

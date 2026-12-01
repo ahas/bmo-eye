@@ -97,6 +97,7 @@ reads the transcript back.
 | the speech node | the hub agent `speech.agent` names, through the jake hub's control API |
 | OpenRouter | `https://openrouter.ai/api/v1`, the settings' `hosted.openrouter.address`; the key in `~/.local/share/bmo/data/env/openrouter.key` |
 | Gemini | configured by no key on this machine |
+| the gate | the settings' `gate.address`, none by default, and its token in the file `gate.token-file` names, `~/.local/share/bmo/data/env/gate.token` by default |
 
 The service needs no GPU, no VRAM and no card turn. A look is answered by whichever node answers first,
 and the eye service never stops, starts or yields anything on a node.
@@ -111,6 +112,23 @@ served from any line on the machine.
 `~/.local/share/bmo-eye/deploy`, the settings linked from the data root, the unit restarted, the health
 waited on, and then the repository's tool placed with the tool host
 (`bmo pocket put .tool --placed --service bmo-eye`, `docs/plan.md` 「The tool」).
+
+## The gate
+
+A question reaches a model in English (`docs/modes.md`). The vision unit does not tell languages apart or
+translate itself: a question holding a letter outside the Latin script is handed to the gate's translations
+route (bmo-gate's `docs/api.md`, 「Translations」) with English as its language, and the gate decides which of
+its parts stand in another language and puts those into English. The call is bounded at two minutes, since the
+gate's translator works through a queue.
+
+- **What goes on:** the gate's whole reading; a reading it could render only in part, as it answered it; and
+  the question as written where the settings name no gate, the gate does not answer in time, or it answers
+  anything but a reading. Each of these is told once in the service's log, and none refuses the look.
+- **The answer's language:** a question put into English is followed by the instruction to answer in the
+  language it was written in, named by the script its letters are written in: Hangul for Korean, kana for
+  Japanese, Han characters alone for Chinese.
+- **What the unit's own text is:** the modes' default questions, and the label over a video's transcript, are
+  English.
 
 ## The card
 

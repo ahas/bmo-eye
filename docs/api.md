@@ -71,7 +71,7 @@ look is a member of the service and keeps its record after it ends.
 | Field | Rule |
 |---|---|
 | `mode` | Required; `see`, `watch` or `read` |
-| `question` | Required; one text, 8000 characters at most, in the caller's language |
+| `question` | Required; one text, 8000 characters at most, written in English; one in another language is put into English before a model reads it, and the answer comes back in the language it was written in (`docs/modes.md`) |
 | `sources` | Required; one to sixteen sources, each of the shapes below |
 | `options` | Optional; the mode's own options, refused where a mode holds none of that name |
 | `labels` | Optional; a map of strings, the caller's own metadata |
