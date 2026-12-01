@@ -94,7 +94,13 @@ async fn read(gate: &Gate, text: &str) -> Result<Reading, String> {
   let path = expand(&gate.token_file);
   let token = std::fs::read_to_string(&path)
     .map_err(|why| format!("the gate's token file {} could not be read: {why}", path.display()))?;
-  let asked = reqwest::Client::new()
+  // The road is the base's: the gate's socket where one answers beside the port of its address on
+  // this machine, the address itself everywhere else. Built per call, so a gate that stands after
+  // this unit took TCP is reached by its socket on the next question.
+  let client = bmo_app_transport::apply(reqwest::Client::builder(), address)
+    .build()
+    .map_err(|why| format!("the gate's client could not be built: {why}"))?;
+  let asked = client
     .post(format!("{}/translations", address.trim_end_matches('/')))
     .bearer_auth(token.trim())
     .json(&json!({ "language": ENGLISH, "originals": [text] }))

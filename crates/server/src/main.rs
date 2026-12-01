@@ -204,7 +204,8 @@ async fn serve(settings: Option<PathBuf>) -> Result<(), String> {
   });
   let listener = tokio::net::TcpListener::bind(&listen).await.map_err(|e| format!("{listen}: {e}"))?;
   eprintln!("bmo-eye: serving on http://{listen}");
-  axum::serve(listener, app)
+  // Both roads answer this router: the address configured, and the machine's socket beside its port.
+  bmo_app_transport::serving(listener, app)
     .with_graceful_shutdown(shutdown())
     .await
     .map_err(|e| e.to_string())

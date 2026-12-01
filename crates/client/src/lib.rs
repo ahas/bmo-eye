@@ -487,9 +487,12 @@ pub struct EyeClient {
 
 impl EyeClient {
   pub fn new(base: impl Into<String>) -> EyeClient {
+    let base = base.into();
+    let http = bmo_app_transport::client(&base).expect("a client with no TLS and no proxy always builds");
+
     EyeClient {
-      base: base.into(),
-      http: reqwest::Client::new(),
+      base,
+      http,
       token: None,
     }
   }

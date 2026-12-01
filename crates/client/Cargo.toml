@@ -7,6 +7,8 @@ license.workspace = true
 publish = false
 
 [dependencies]
+# The road a call to the vision unit takes within one machine.
+bmo-app-transport.workspace = true
 reqwest.workspace = true
 schemars.workspace = true
 serde.workspace = true

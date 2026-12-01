@@ -13,6 +13,10 @@ Archive documents and reports for the owner are written in Korean; the documents
 - `docs/openapi.json` is generated from the types the routes take and answer, and the suite holds the kept
   document to them: a change to a route or a body writes it again with
   `cargo run -p eye-server --example openapi > docs/openapi.json`.
+- No `bmo-*` dependency but the base library `bmo-app-transport`. Another unit is reached over HTTP on the
+  road that base gives it: the unit's socket where one answers beside its port on this machine, its address
+  everywhere else. The local engine nodes, the hosted backends and the jake hub are not units and keep their
+  addresses. The testbed's `dependencies` check fails on any other `bmo-*` dependency.
 - The server is written in Rust and holds no model, no weight and no card. Pictures are read by the local
   engine nodes the settings name (`docs/engines.md`); nothing of this unit is installed as a model on a node.
 - The local engine nodes are reached at the addresses the settings' `[local]` section lists, none by default,

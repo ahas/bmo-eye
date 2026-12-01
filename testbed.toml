@@ -11,6 +11,8 @@ languages = ["cargo"]
 [check]
 quick = ["layout", "dependencies", "korean", "cargo-profile", "shared-versions"]
 korean_ledger = "korean-ledger.json"
+# The only base library: bmo-app-transport, whose road a call to a unit standing on this machine takes.
+base_libraries = ["bmo-app-transport"]
 
 # The repository whose root holds the shared versions the manifests and the lock hold to.
 [check.shared_versions]

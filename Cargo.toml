@@ -13,6 +13,8 @@ license = "MIT"
 [workspace.dependencies]
 axum = { version = "0.8.9", features = ["macros", "multipart", "ws"] }
 base64 = "0.22.1"
+# The road between units of one machine: the socket beside a port.
+bmo-app-transport = { path = "../../base/app-sdk/crates/transport" }
 clap = { version = "4.5.40", features = ["derive", "env"] }
 futures-util = "0.3.34"
 headers = "0.4.2"
@@ -69,6 +71,8 @@ path = "src/lib.rs"
 [dev-dependencies]
 axum.workspace = true
 base64.workspace = true
+# The road a same-machine call takes: the socket beside the port of the address it is given.
+bmo-app-transport.workspace = true
 bmo-eye-client = { path = "crates/client" }
 eye-server = { path = "crates/server" }
 reqwest.workspace = true
