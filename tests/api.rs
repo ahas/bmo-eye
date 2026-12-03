@@ -736,7 +736,10 @@ async fn tool_see(service: &Service, labels: Value) -> (Value, String) {
     "session": {"holderName": "tester", "labels": labels},
   });
   let client = EyeClient::new(&service.base).with_token(&service.token);
-  (eye_server::tool::answer(&call, &client).await, path)
+  (
+    eye_server::tool::answer(&call, &client, &eye_server::ground::Ground::whole_machine()).await,
+    path,
+  )
 }
 
 #[tokio::test]

@@ -6,6 +6,10 @@ Read a document and answer its text: a scan, a page image, a table, or a PDF rea
 bmo use eye/read --arg path=/home/…/scan.png
 ```
 
+- **A path of this machine is read where your own account reaches:** your agent's work folder, and the kept
+  files, the pictures and the outbox of the rooms you stand in. A path beyond them is answered `path-outside:
+  the path is not one of the caller's own`, which says nothing of whether a file stands there. Lay the file in
+  one of those folders, or name an https address, and call again.
 - **The answer is the text itself,** top to bottom, with headings and list marks, and a table as markdown.
   Left out, the question transcribes the page as it stands; a question asks something of it instead.
 - **The question is written in English.** One written in another language is put into English by the

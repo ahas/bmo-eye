@@ -5,7 +5,7 @@
   "properties": {
     "path": {
       "type": "string",
-      "description": "The document's path on this machine: a scan, a page image, or a PDF."
+      "description": "The document's path on this machine: a scan, a page image, or a PDF. A path is read where your own account reaches: your agent's work folder, and the kept files, the pictures and the outbox of the rooms you stand in."
     },
     "question": {
       "type": "string",

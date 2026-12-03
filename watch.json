@@ -5,7 +5,7 @@
   "properties": {
     "path": {
       "type": "string",
-      "description": "The video's path on this machine, an https address, or a YouTube link."
+      "description": "The video's path on this machine, an https address, or a YouTube link. A path is read where your own account reaches: your agent's work folder, and the kept files, the pictures and the outbox of the rooms you stand in."
     },
     "question": {
       "type": "string",

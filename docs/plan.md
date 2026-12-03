@@ -41,6 +41,10 @@ answer is the look as `eye/see`, `eye/read` and `eye/watch` carry it.
 | `eye/read` | `path`, `question`, `pages` | the look: the transcription page by page |
 | `eye/watch` | `path`, `question`, `fps`, `maxFrames`, `speech` | the look: the answer, its frames and its speech |
 
+Each entry names its source where the call is made, and a source of this machine is judged there against the
+ground of the account the call acts for before any look is asked (`docs/api.md`, 「What a caller asks」); a
+handed-off look's picture is opened by that same ground, and no path is opened twice by two hands.
+
 A run whose session record says its model reads the mode's material asks `eye/see` and `eye/read` for the
 hand-off, and a look no backend answers comes back to it as its material, the question and every rung's
 reason, so the agent looks itself; a call from a shell or a schedule, one from a run on a text-only model,
@@ -105,6 +109,9 @@ modes beside them.
 | `bmo eye looks` | lists the looks, newest first |
 | `bmo eye look <lookId>` | prints one look |
 | `bmo eye modes` | prints the chains and what stands behind each rung |
+
+A source of this machine named on the command is judged by the hand running it: the account's own ground within
+an agent's turn, and the machine whole for every other step, as `docs/api.md`, 「What a caller asks」 states.
 
 `--json` prints the member or the page exactly as the API answers it; `--format`, `--fps`, `--max-frames`,
 `--pages` and `--language` carry the mode's options. A verb waits for its look to end and prints it then;

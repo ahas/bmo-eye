@@ -7,6 +7,7 @@ use bmo_eye_client::{EyeClient, Look, Mode, NewLook, NewOptions, Source, SourceR
 use serde_json::{Value, json};
 
 use crate::chain::rung_reasons;
+use crate::ground::Ground;
 
 /// The longest the create route holds a look's answer open (`docs/api.md`, 「Limits」); the call reads the look
 /// again past it.
@@ -21,21 +22,21 @@ const PICTURE_TYPES: [&str; 4] = ["image/png", "image/jpeg", "image/gif", "image
 /// The largest picture an answer carries: one whose base64 fits in the 5 MB a model's API takes for one picture.
 const PICTURE_CEILING: u64 = 5 * 1024 * 1024 / 4 * 3;
 
-/// A source as a word names it: an address where it is one, else a path on this machine, made absolute.
-pub fn source_ref(word: &str) -> SourceRef {
+/// A source as a word names it: an address where it is one, else a path on this machine, made absolute and
+/// judged by the ground of the hand that named it (`docs/api.md`, 「What a caller asks」). A path beyond that
+/// ground is refused before any look is made, in the one sentence that says nothing of the file.
+pub fn source_ref(ground: &Ground, word: &str) -> Result<SourceRef, String> {
   if word.starts_with("https://")
     || word.starts_with("http://")
     || word.contains("youtube.com")
     || word.contains("youtu.be")
   {
-    SourceRef::Url { url: word.into() }
-  } else {
-    SourceRef::Path {
-      path: std::fs::canonicalize(word)
-        .map(|p| p.to_string_lossy().to_string())
-        .unwrap_or_else(|_| word.into()),
-    }
+    return Ok(SourceRef::Url { url: word.into() });
   }
+
+  Ok(SourceRef::Path {
+    path: ground.resolved(word)?,
+  })
 }
 
 /// The question a mode asks where its caller asks none, in English as every question a model reads
@@ -76,13 +77,16 @@ pub fn asks_hand_off(mode: Mode, session: &Value) -> bool {
 }
 
 /// The tool result of one call, as the tool host hands it: the entry, its arguments and the session record.
-pub async fn answer(call: &Value, client: &EyeClient) -> Value {
-  let look = match asked(call) {
+/// Whom the call comes from is read before its source is named to the service, so a call reaching for a file
+/// of somebody else's is refused without a look being made, and a call whose ground cannot be read is refused
+/// too rather than answered with the whole machine.
+pub async fn answer(call: &Value, client: &EyeClient, ground: &Ground) -> Value {
+  let look = match asked(ground, call) {
     Ok(new) => new,
     Err(why) => return refusal(&why),
   };
   match ended(client, &look).await {
-    Ok(look) => ended_answer(&look),
+    Ok(look) => ended_answer(ground, &look),
     Err(why) => refusal(&format!("the service: {why}")),
   }
 }
@@ -96,7 +100,7 @@ pub fn refusal(why: &str) -> Value {
 }
 
 /// The look a call asks for, or why the call asks for none.
-fn asked(call: &Value) -> Result<NewLook, String> {
+fn asked(ground: &Ground, call: &Value) -> Result<NewLook, String> {
   let kind = call["kind"].as_str().unwrap_or_default();
   if kind != "call" {
     return Err(format!("this tool answers a call alone, not {kind}"));
@@ -112,7 +116,7 @@ fn asked(call: &Value) -> Result<NewLook, String> {
   Ok(NewLook {
     mode,
     question: args["question"].as_str().unwrap_or(default_question(mode)).to_string(),
-    sources: vec![source_ref(path)],
+    sources: vec![source_ref(ground, path)?],
     options: asked_options(mode, args, &call["session"]),
     labels: Default::default(),
   })
@@ -155,13 +159,13 @@ async fn ended(client: &EyeClient, new: &NewLook) -> Result<Look, String> {
 }
 
 /// The tool result an ended look answers: its answer, the material where it was handed off, or why it failed.
-fn ended_answer(look: &Look) -> Value {
+fn ended_answer(ground: &Ground, look: &Look) -> Value {
   if look.state != "done" {
     let why = look.error.clone().unwrap_or_else(|| look.state.clone());
     return refusal(&format!("the look ended {}: {why}", look.state));
   }
   let content = if look.backend.as_ref().is_some_and(|b| b.name == "caller") {
-    material(look)
+    material(ground, look)
   } else {
     vec![json!({"type": "text", "text": answer_text(look)})]
   };
@@ -170,7 +174,7 @@ fn ended_answer(look: &Look) -> Value {
 
 /// A handed-off look's material, as the agent opens it: the question, each source by its path or address,
 /// every rung's reason, and each picture small enough to send as an image piece.
-fn material(look: &Look) -> Vec<Value> {
+fn material(ground: &Ground, look: &Look) -> Vec<Value> {
   let mut text = String::from(
     "No backend of the vision unit answered this look, so it is handed to you: open the sources below \
      yourself and answer the question.\n\n",
@@ -185,7 +189,7 @@ fn material(look: &Look) -> Vec<Value> {
     text.push_str(&format!("- {reason}\n"));
   }
   let mut content = vec![json!({"type": "text", "text": text})];
-  content.extend(look.sources.iter().filter_map(picture));
+  content.extend(look.sources.iter().filter_map(|source| picture(ground, source)));
   content
 }
 
@@ -200,18 +204,19 @@ fn source_named(source: &Source) -> String {
   }
 }
 
-/// A picture at a path as an image piece, where a model's API takes its type and its size.
-fn picture(source: &Source) -> Option<Value> {
+/// A picture at a path as an image piece, where a model's API takes its type and its size. The path is one
+/// this very call named and had judged against its own ground when the look was made, and it is opened again
+/// by the same ground here: measured and read by no other hand.
+fn picture(ground: &Ground, source: &Source) -> Option<Value> {
   let media = source.media_type.as_deref()?;
   if source.kind != "path" || !PICTURE_TYPES.contains(&media) {
     return None;
   }
   let path = source.path.as_deref()?;
-  let size = std::fs::metadata(path).ok()?.len();
-  if size > PICTURE_CEILING {
+  if ground.measure(path).ok()? > PICTURE_CEILING {
     return None;
   }
-  let bytes = std::fs::read(path).ok()?;
+  let bytes = ground.read(path).ok()?;
   Some(json!({
     "type": "image",
     "data": base64::engine::general_purpose::STANDARD.encode(bytes),

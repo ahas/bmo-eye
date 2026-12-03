@@ -5,7 +5,7 @@
   "properties": {
     "path": {
       "type": "string",
-      "description": "The image's path on this machine, as a message's note names it, or an https address."
+      "description": "The image's path on this machine, as a message's note names it, or an https address. A path is read where your own account reaches: your agent's work folder, and the kept files, the pictures and the outbox of the rooms you stand in."
     },
     "question": {
       "type": "string",

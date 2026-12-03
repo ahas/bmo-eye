@@ -7,6 +7,7 @@ use std::sync::Arc;
 use bmo_eye_client::*;
 use clap::{Parser, Subcommand};
 use eye_server::config::{Settings, expand};
+use eye_server::ground::Ground;
 use eye_server::routes::{App, app};
 use eye_server::store::Store;
 use eye_server::tool::{answer_text, default_question, refusal, source_ref};
@@ -235,15 +236,18 @@ async fn command(step: Eye) -> Result<(), String> {
   let settings = Settings::load()?;
   let token = read_token(&settings)?;
   let client = EyeClient::new(format!("http://{}", settings.listen)).with_token(token);
+  // The sources are judged against the ground of the hand this command is run by before any look is made, so
+  // a step in an agent's turn reaches that agent's account's folders alone.
+  let ground = Ground::of(None, &settings).await?;
   match step {
-    Eye::See(p) => put(client, Mode::See, p).await,
-    Eye::Read(p) => put(client, Mode::Read, p).await,
+    Eye::See(p) => put(&ground, client, Mode::See, p).await,
+    Eye::Read(p) => put(&ground, client, Mode::Read, p).await,
     Eye::Watch(w) => {
       let question = w.question.clone().unwrap_or_else(|| default_question(Mode::Watch).into());
       let look = NewLook {
         mode: Mode::Watch,
         question,
-        sources: vec![source_ref(&w.source)],
+        sources: vec![source_ref(&ground, &w.source)?],
         options: NewOptions {
           fps: Some(w.fps),
           max_frames: Some(w.max_frames),
@@ -310,7 +314,7 @@ async fn command(step: Eye) -> Result<(), String> {
   }
 }
 
-async fn put(client: EyeClient, mode: Mode, p: Put) -> Result<(), String> {
+async fn put(ground: &Ground, client: EyeClient, mode: Mode, p: Put) -> Result<(), String> {
   let question = p.question.clone().unwrap_or_else(|| default_question(mode).into());
   let format = Some(p.format.clone());
   let pages = p
@@ -321,7 +325,7 @@ async fn put(client: EyeClient, mode: Mode, p: Put) -> Result<(), String> {
   let look = NewLook {
     mode,
     question,
-    sources: p.sources.iter().map(|s| source_ref(s)).collect(),
+    sources: p.sources.iter().map(|s| source_ref(ground, s)).collect::<Result<Vec<_>, String>>()?,
     options: match mode {
       Mode::Read => NewOptions {
         format,
@@ -428,6 +432,11 @@ async fn tool_answer(settings: Option<PathBuf>) -> serde_json::Value {
     Ok(t) => t,
     Err(e) => return refusal(&e),
   };
+  // How far the hand the call comes from reaches is read before the service is asked anything.
+  let ground = match Ground::of(call.get("session"), &settings).await {
+    Ok(ground) => ground,
+    Err(why) => return refusal(&why),
+  };
   let client = EyeClient::new(format!("http://{}", settings.listen)).with_token(token);
-  eye_server::tool::answer(&call, &client).await
+  eye_server::tool::answer(&call, &client, &ground).await
 }

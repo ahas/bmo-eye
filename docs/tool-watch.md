@@ -7,6 +7,10 @@ https address of a video file or of a page that holds one, YouTube, Instagram re
 bmo use eye/watch --arg path=https://www.youtube.com/watch?v=… --arg question="What does the report say?"
 ```
 
+- **A path of this machine is read where your own account reaches:** your agent's work folder, and the kept
+  files, the pictures and the outbox of the rooms you stand in. A path beyond them is answered `path-outside:
+  the path is not one of the caller's own`, which says nothing of whether a file stands there. Lay the file in
+  one of those folders, or name an https address, and call again.
 - **The question is written in English.** One written in another language is put into English by the
   platform's translator before a model reads it, never refused, and the answer still comes back in the
   language the question was written in.

@@ -2,6 +2,7 @@
 //! module of it, sharing the process.
 
 mod api;
+mod ground;
 mod media;
 mod openapi;
 mod road;
