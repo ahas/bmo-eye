@@ -93,7 +93,8 @@ downloaded on the node with `yt-dlp` (`docs/modes.md`, 「watch: video」).
 
 **A `path` source is judged where it is named**, by the hand naming it and before any look is made. A turn's
 own call reaches the folders that are its account's own and nothing else, and whose folders those are the
-receiver answers for a turn's supervisor (bmo-receiver's `docs/room-files.md`, 「Tools that take a path」): the
+receiver answers for a turn's supervisor (bmo-receiver's `docs/room-files.md`, 「Tools that take a path」), the
+supervisor named by the run a resident program's place says is going, else by the record's variables: the
 isolation home of the account, the work folder of each agent it owns, and the kept files, the pictures and the
 outbox of every room it stands in. The hand that keeps the machine whole reaches every path, as it always did:
 the administrator's account, a run the job runner holds, and any hand the units answer for no account at all,

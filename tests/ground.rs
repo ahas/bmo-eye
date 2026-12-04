@@ -226,6 +226,46 @@ async fn a_turns_ground_is_read_off_the_receiver_and_holds_it_to_its_own_folders
 }
 
 #[tokio::test]
+async fn a_resident_programs_turn_is_read_off_the_run_its_place_names() {
+  let scratch = Scratch::new("resident");
+  let (address, asked) = receiver(json!({
+    "supervisor": "agent-a",
+    "account": ACCOUNT,
+    "administrator": false,
+    "folders": [word(&scratch.home)],
+  }))
+  .await;
+
+  scratch.keeps_receiver(&address);
+
+  // One record serves every turn of a resident program: it names the place, never the turn's agent.
+  let place = scratch.root.join("place");
+  std::fs::create_dir_all(&place).unwrap();
+  let mut resident = turn(None);
+  resident["labels"] = json!({ "place": word(&place) });
+
+  std::fs::write(place.join("run.json"), json!({ "env": { "BMO_TURN_AGENT": "agent-a" } }).to_string())
+    .unwrap();
+  let ground = Ground::of(Some(&resident), &scratch.settings()).await.unwrap();
+
+  assert_eq!(ground.read(&word(&scratch.mine())).unwrap(), MINE);
+  assert_eq!(ground.resolved(&word(&scratch.private())).expect_err("no ground of its own"), OUTSIDE);
+  assert_eq!(asked.lock().unwrap().len(), 1);
+
+  // A person's turn at the program names no agent's turn, so the account's ground is not read.
+  std::fs::write(
+    place.join("run.json"),
+    json!({ "person": true, "env": { "BMO_TURN_AGENT": "agent-a" } }).to_string(),
+  )
+  .unwrap();
+  let person = Ground::of(Some(&resident), &scratch.settings())
+    .await
+    .expect_err("a person's turn names none");
+
+  assert!(person.contains("names no agent's turn"), "{person}");
+}
+
+#[tokio::test]
 async fn the_administrators_turn_and_a_run_the_job_runner_holds_keep_the_machine_whole() {
   let scratch = Scratch::new("whole");
   let (address, _) =

@@ -182,14 +182,30 @@ fn account(session: Option<&Value>) -> Option<String> {
   }
 }
 
-/// One variable of the turn the call is made in: the environment the host hands the call names it, else the
-/// record's own variables do.
+/// One variable of the turn the call is made in: the environment the host hands the call names it, else the run
+/// the resident program's place says is going, else the record's own variables do.
 fn variable(name: &str, session: Option<&Value>) -> Option<String> {
   std::env::var(name)
     .ok()
+    .or_else(|| placed_variable(name, session?))
     .or_else(|| session?.get("variables")?.get(name).and_then(Value::as_str).map(str::to_owned))
     .map(|value| value.trim().to_owned())
     .filter(|value| !value.is_empty())
+}
+
+/// One variable of the run a resident program's place names in its `run.json`, read afresh for every call,
+/// since one record serves every turn of that program (agency's `docs/tools.md`, 「The turn a request is made
+/// in」). A person's turn names none from the place, and so does a record naming no place.
+fn placed_variable(name: &str, session: &Value) -> Option<String> {
+  let place = session.get("labels")?.get("place")?.as_str()?;
+  let run: Value =
+    serde_json::from_str(&std::fs::read_to_string(Path::new(place).join("run.json")).ok()?).ok()?;
+
+  if run.get("person").and_then(Value::as_bool) == Some(true) {
+    return None;
+  }
+
+  run.get("env")?.get(name)?.as_str().map(str::to_owned)
 }
 
 /// Where the named source stands, in the one shape both this call's judgement and the service's later reading
