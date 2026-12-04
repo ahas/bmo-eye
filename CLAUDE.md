@@ -8,8 +8,8 @@ Archive documents and reports for the owner are written in Korean; the documents
 
 ## Rules
 
-- The document comes before the code: `docs/` is canonical, and a change that would make a document wrong
-  repairs the document first. No change history, no code quotations, no file:line coordinates in prose.
+- **A document is optional.** Where one is written, it states concise structural facts and goals only, as
+  "feature A works through B"; an existing one that says far more may be cut down to that.
 - `docs/openapi.json` is generated from the types the routes take and answer, and the suite holds the kept
   document to them: a change to a route or a body writes it again with
   `cargo run -p eye-server --example openapi > docs/openapi.json`.
