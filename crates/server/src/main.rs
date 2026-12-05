@@ -192,16 +192,18 @@ async fn serve(settings: Option<PathBuf>) -> Result<(), String> {
   std::fs::create_dir_all(&root).map_err(|e| format!("{}: {e}", root.display()))?;
   let token = read_or_make_token(&expand(&settings.token_file))?;
   let store = Store::open(&root)?;
-  for id in store.close_left_open()? {
-    let _ = store.event("look.failed", &serde_json::json!({"id": id}));
-  }
   let listen = settings.listen.clone();
   let app = app(App {
     settings: Arc::new(settings),
-    store,
+    store: store.clone(),
     token: Arc::new(token),
   });
   let listener = tokio::net::TcpListener::bind(&listen).await.map_err(|e| format!("{listen}: {e}"))?;
+  // Only the server that holds the port closes what a stopped one left open; one that cannot bind leaves a
+  // live server's looks alone.
+  for id in store.close_left_open()? {
+    let _ = store.event("look.failed", &serde_json::json!({"id": id}));
+  }
   eprintln!("bmo-eye: serving on http://{listen}");
   // Both roads answer this router: the address configured, and the machine's socket beside its port.
   bmo_app_transport::serving(listener, app)
