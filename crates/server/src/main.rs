@@ -10,6 +10,7 @@ use eye_server::config::{Settings, expand};
 use eye_server::ground::Ground;
 use eye_server::routes::{App, app};
 use eye_server::store::Store;
+use eye_server::token::read_or_make_token;
 use eye_server::tool::{answer_text, default_question, refusal, source_ref};
 
 #[derive(Parser)]
@@ -189,19 +190,13 @@ async fn serve(settings: Option<PathBuf>) -> Result<(), String> {
   let settings = Settings::load()?;
   let root = settings.root();
   std::fs::create_dir_all(&root).map_err(|e| format!("{}: {e}", root.display()))?;
-  let token_path = expand(&settings.token_file);
-  if !token_path.exists() {
-    let token = format!("{:032x}", rand_u128());
-    std::fs::write(&token_path, &token).map_err(|e| format!("{}: {e}", token_path.display()))?;
-    set_private(&token_path);
-  }
-  let token = std::fs::read_to_string(&token_path).map_err(|e| format!("{}: {e}", token_path.display()))?;
+  let token = read_or_make_token(&expand(&settings.token_file))?;
   let store = Store::open(&root)?;
   let listen = settings.listen.clone();
   let app = app(App {
     settings: Arc::new(settings),
     store,
-    token: Arc::new(token.trim().into()),
+    token: Arc::new(token),
   });
   let listener = tokio::net::TcpListener::bind(&listen).await.map_err(|e| format!("{listen}: {e}"))?;
   eprintln!("bmo-eye: serving on http://{listen}");
@@ -215,22 +210,6 @@ async fn serve(settings: Option<PathBuf>) -> Result<(), String> {
 async fn shutdown() {
   let _ = tokio::signal::ctrl_c().await;
 }
-
-fn rand_u128() -> u128 {
-  use std::time::{SystemTime, UNIX_EPOCH};
-  let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
-  let pid = std::process::id() as u128;
-  (nanos << 32) ^ (pid << 16) ^ 0x5eed_1234_abcd_9876_1122_3344_5566_7788
-}
-
-#[cfg(unix)]
-fn set_private(path: &std::path::Path) {
-  use std::os::unix::fs::PermissionsExt;
-  let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
-}
-
-#[cfg(not(unix))]
-fn set_private(_: &std::path::Path) {}
 
 async fn command(step: Eye) -> Result<(), String> {
   let settings = Settings::load()?;

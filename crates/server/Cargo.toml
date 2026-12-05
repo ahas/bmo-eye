@@ -19,6 +19,7 @@ bmo-app-transport = { workspace = true, features = ["serve"] }
 bmo-eye-client = { path = "../client" }
 clap.workspace = true
 futures-util.workspace = true
+getrandom.workspace = true
 headers.workspace = true
 pulldown-cmark.workspace = true
 reqwest.workspace = true

@@ -10,6 +10,7 @@ pub mod media;
 pub mod openapi;
 pub mod routes;
 pub mod store;
+pub mod token;
 pub mod tool;
 
 /// The version the service's health answers: the set's version the build was made at, which the testbed
