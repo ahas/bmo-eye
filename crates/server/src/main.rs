@@ -192,6 +192,9 @@ async fn serve(settings: Option<PathBuf>) -> Result<(), String> {
   std::fs::create_dir_all(&root).map_err(|e| format!("{}: {e}", root.display()))?;
   let token = read_or_make_token(&expand(&settings.token_file))?;
   let store = Store::open(&root)?;
+  for id in store.close_left_open()? {
+    let _ = store.event("look.failed", &serde_json::json!({"id": id}));
+  }
   let listen = settings.listen.clone();
   let app = app(App {
     settings: Arc::new(settings),

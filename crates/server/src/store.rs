@@ -193,6 +193,24 @@ impl Store {
     Ok(())
   }
 
+  /// Closes every look a stopped server left open, `failed` with the reason, and answers their numbers: no
+  /// task runs one any longer, and a caller waiting on its end reads that it will not come.
+  pub fn close_left_open(&self) -> Result<Vec<i64>, String> {
+    let conn = self.lock();
+    let mut statement = conn
+      .prepare(
+        "update looks set state = 'failed', error = 'the unit stopped while the look stood', ended_at = ?1
+         where state in ('queued', 'running') returning id",
+      )
+      .map_err(|e| e.to_string())?;
+    let ids = statement
+      .query_map(params![now_ms()], |row| row.get(0))
+      .map_err(|e| e.to_string())?
+      .collect::<Result<Vec<i64>, _>>()
+      .map_err(|e| e.to_string())?;
+    Ok(ids)
+  }
+
   /// A look a caller stopped. Answers whether this call is what stopped it.
   pub fn stop(&self, id: i64) -> Result<bool, String> {
     let conn = self.lock();

@@ -905,3 +905,33 @@ async fn a_question_goes_as_written_where_no_gate_answers() {
   assert_eq!(asked_text(&chats), format!("{korean}\n\nAnswer in Korean."));
   let _ = std::fs::remove_dir_all(&service.dir);
 }
+
+#[test]
+fn a_starting_server_closes_the_looks_a_stopped_one_left_open() {
+  let dir = std::env::temp_dir().join(format!("bmo-eye-test-{}-left-open", std::process::id()));
+  let _ = std::fs::remove_dir_all(&dir);
+  let store = Store::open(&dir).unwrap();
+  let look = || NewLook {
+    mode: Mode::See,
+    question: "who is shown?".into(),
+    sources: vec![],
+    options: NewOptions::default(),
+    labels: Default::default(),
+  };
+  let queued = store.create_look(look(), &[]).unwrap();
+  let running = store.create_look(look(), &[]).unwrap();
+  store.set_running(running.id).unwrap();
+  let stopped = store.create_look(look(), &[]).unwrap();
+  store.stop(stopped.id).unwrap();
+
+  assert_eq!(store.close_left_open().unwrap(), vec![queued.id, running.id]);
+  for id in [queued.id, running.id] {
+    let closed = store.look(id).unwrap();
+    assert_eq!(closed.state, "failed");
+    assert_eq!(closed.error.as_deref(), Some("the unit stopped while the look stood"));
+    assert!(closed.ended_at.is_some());
+  }
+  assert_eq!(store.look(stopped.id).unwrap().state, "stopped");
+  assert!(store.close_left_open().unwrap().is_empty());
+  let _ = std::fs::remove_dir_all(&dir);
+}

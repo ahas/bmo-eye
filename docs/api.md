@@ -152,6 +152,8 @@ than being answered with the whole machine.
   follow.
 - **A look the chain ran out on names every rung's reason in its `error`,** each backend with its node and
   whether it failed or was skipped, so a caller that reads only the error reads why.
+- **A server that starts closes every look it finds `queued` or `running`** `failed`, its `error` saying the
+  unit stopped while the look stood: no task runs it any longer, so a caller waiting on its end reads it.
 - No move goes back. `DELETE` on an ended look is not a move.
 
 **Errors of the routes:**
