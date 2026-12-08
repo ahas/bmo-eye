@@ -94,13 +94,13 @@ reads the transcript back.
 |---|---|
 | the server | `127.0.0.1:7435`, `bmo-eye.service` |
 | the release | `~/.local/share/bmo-eye/deploy`, the one path every caller uses |
-| the settings | `~/.local/share/bmo/data/eye/settings.toml`, linked into the release |
+| the settings | the file `BMO_EYE_SETTINGS` names, else `eye/settings.toml` under `BMO_DATA_DIR` (`~/.local/share/bmo/data/eye/settings.toml`, linked into the release); with neither variable, or no file there, the service does not start |
 | its store | `~/.local/share/bmo/data/eye/`, SQLite and the uploads' bytes |
 | the local engine nodes | the addresses the settings' `[local]` section lists, none by default |
 | the nodes' keys | each node's `key_file` in the settings |
 | the speech node | the hub agent `speech.agent` names, through the jake hub's control API |
-| OpenRouter | `https://openrouter.ai/api/v1`, the settings' `hosted.openrouter.address`; the key in `~/.local/share/bmo/data/env/openrouter.key` |
-| Gemini | configured by no key on this machine |
+| OpenRouter | `https://openrouter.ai/api/v1`, the settings' `hosted.openrouter.address`; the key in `~/.local/share/bmo/data/env/openrouter.key`; the model the settings' `hosted.openrouter.model` names, none by default, and with the rung on and no model named the service does not start |
+| Gemini | configured by no key on this machine; a key named needs `hosted.gemini.model` beside it, or the service does not start |
 | the gate | the settings' `gate.address`, none by default, and its token in the file `gate.token-file` names, `~/.local/share/bmo/data/env/gate.token` by default |
 
 The service needs no GPU, no VRAM and no card turn. A look is answered by whichever node answers first,

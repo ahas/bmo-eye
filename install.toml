@@ -52,6 +52,7 @@ nodes = []
 
 [hosted.openrouter]
 key_file = "{{data_root}}/env/openrouter.key"
+model = "qwen/qwen3.7-flash"
 
 [speech]
 enabled = false
