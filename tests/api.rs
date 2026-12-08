@@ -207,6 +207,7 @@ async fn service_built(
       std::fs::write(&key, "test-key").unwrap();
       settings.hosted.openrouter.address = format!("http://{address}");
       settings.hosted.openrouter.key_file = key.to_string_lossy().to_string();
+      settings.hosted.openrouter.model = Some("qwen/qwen3.7-flash".into());
       Some(received)
     }
     None => None,

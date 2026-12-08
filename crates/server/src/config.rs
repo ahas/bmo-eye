@@ -73,8 +73,10 @@ pub struct OpenRouter {
   pub address: String,
   #[serde(default = "default_openrouter_key")]
   pub key_file: String,
-  #[serde(default = "default_openrouter_model")]
-  pub model: String,
+  /// The model a look is asked of. None is named by default: an enabled OpenRouter rung without one stops the
+  /// start (`Settings::load`).
+  #[serde(default)]
+  pub model: Option<String>,
 }
 
 fn yes() -> bool {
@@ -89,17 +91,13 @@ fn default_openrouter_key() -> String {
   "~/.local/share/bmo/data/env/openrouter.key".into()
 }
 
-fn default_openrouter_model() -> String {
-  "qwen/qwen3.7-flash".into()
-}
-
 impl Default for OpenRouter {
   fn default() -> Self {
     OpenRouter {
       enabled: true,
       address: default_openrouter_address(),
       key_file: default_openrouter_key(),
-      model: default_openrouter_model(),
+      model: None,
     }
   }
 }
@@ -110,12 +108,10 @@ pub struct Gemini {
   pub enabled: bool,
   #[serde(default)]
   pub key_file: Option<String>,
-  #[serde(default = "default_gemini_model")]
-  pub model: String,
-}
-
-fn default_gemini_model() -> String {
-  "gemini-3-pro".into()
+  /// The model a video is asked of. None is named by default: a Gemini rung given a key but no model stops the
+  /// start (`Settings::load`).
+  #[serde(default)]
+  pub model: Option<String>,
 }
 
 impl Default for Gemini {
@@ -123,7 +119,7 @@ impl Default for Gemini {
     Gemini {
       enabled: true,
       key_file: None,
-      model: default_gemini_model(),
+      model: None,
     }
   }
 }
@@ -280,20 +276,37 @@ pub fn expand(path: &str) -> PathBuf {
 }
 
 impl Settings {
-  /// The settings file the environment names, else the service's own under the data root, else the
-  /// defaults of this installation.
+  /// The settings file the environment names in `BMO_EYE_SETTINGS`, else the service's own under the data root
+  /// `BMO_DATA_DIR` names. A file that does not stand, a data root named nowhere, and a backend switched on with
+  /// no model each stop the load, naming what is missing.
   pub fn load() -> Result<Settings, String> {
-    let path = std::env::var("BMO_EYE_SETTINGS").ok().map(PathBuf::from).unwrap_or_else(|| {
-      let root = std::env::var("BMO_DATA_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| expand("~/.local/share/bmo"));
-      root.join("eye/settings.toml")
-    });
-    match std::fs::read_to_string(&path) {
-      Ok(text) => toml::from_str(&text).map_err(|e| format!("{}: {e}", path.display())),
-      Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Settings::default()),
-      Err(e) => Err(format!("{}: {e}", path.display())),
+    let path = match std::env::var_os("BMO_EYE_SETTINGS") {
+      Some(named) => PathBuf::from(named),
+      None => std::env::var_os("BMO_DATA_DIR")
+        .map(|root| PathBuf::from(root).join("eye/settings.toml"))
+        .ok_or("neither BMO_EYE_SETTINGS nor BMO_DATA_DIR is set, so no settings file is named")?,
+    };
+    let text = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let settings: Settings = toml::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?;
+    settings.complete().map_err(|missing| format!("{}: {missing}", path.display()))?;
+    Ok(settings)
+  }
+
+  /// Whether every backend switched on names the model it is asked with.
+  fn complete(&self) -> Result<(), String> {
+    if self.hosted.openrouter.enabled && self.hosted.openrouter.model.is_none() {
+      return Err(
+        "hosted.openrouter.model is not set; name the model, or set hosted.openrouter.enabled = false"
+          .into(),
+      );
     }
+    if self.hosted.gemini.enabled
+      && self.hosted.gemini.key_file.is_some()
+      && self.hosted.gemini.model.is_none()
+    {
+      return Err("hosted.gemini.model is not set while hosted.gemini.key_file is; name the model".into());
+    }
+    Ok(())
   }
 
   pub fn root(&self) -> PathBuf {

@@ -8,6 +8,10 @@ use crate::media::{Material, message};
 use crate::pool::NodePool;
 use crate::store::Outcome;
 
+/// Why a hosted rung switched on asks nothing: the settings name no model for it.
+const OPENROUTER_UNNAMED: &str = "no OpenRouter model is named (hosted.openrouter.model)";
+const GEMINI_UNNAMED: &str = "no Gemini model is named (hosted.gemini.model)";
+
 /// One rung of a mode's chain.
 #[derive(Debug, Clone)]
 pub enum Rung {
@@ -19,11 +23,11 @@ pub enum Rung {
   },
   OpenRouter {
     address: String,
-    model: String,
+    model: Option<String>,
     key_file: String,
   },
   Gemini {
-    model: String,
+    model: Option<String>,
     key_file: Option<String>,
   },
   Caller,
@@ -60,9 +64,8 @@ impl Rung {
 
   pub fn model(&self) -> Option<String> {
     match self {
-      Rung::Local { model, .. } | Rung::OpenRouter { model, .. } | Rung::Gemini { model, .. } => {
-        Some(model.clone())
-      }
+      Rung::Local { model, .. } => Some(model.clone()),
+      Rung::OpenRouter { model, .. } | Rung::Gemini { model, .. } => model.clone(),
       Rung::Caller => None,
     }
   }
@@ -120,14 +123,19 @@ impl Chain {
   ) -> Result<(), String> {
     match rung {
       Rung::Local { .. } => takes_local(mode, material),
-      Rung::OpenRouter { key_file, .. } => {
+      Rung::OpenRouter {
+        key_file, model, ..
+      } => {
+        if model.is_none() {
+          return Err(OPENROUTER_UNNAMED.into());
+        }
         let path = expand(key_file);
         match std::fs::read_to_string(&path) {
           Ok(k) if !k.trim().is_empty() => Ok(()),
           _ => Err(format!("no OpenRouter key stands at {}", path.display())),
         }
       }
-      Rung::Gemini { key_file, .. } => {
+      Rung::Gemini { key_file, model } => {
         if mode != Mode::Watch {
           return Err("Gemini takes video only in this chain".into());
         }
@@ -135,7 +143,8 @@ impl Chain {
           return Err("a hosted API cannot reach a path on this machine".into());
         }
         match key_file {
-          Some(f) if expand(f).exists() => Ok(()),
+          Some(f) if expand(f).exists() && model.is_some() => Ok(()),
+          Some(f) if expand(f).exists() => Err(GEMINI_UNNAMED.into()),
           _ => Err("no Gemini key is configured".into()),
         }
       }
@@ -456,7 +465,7 @@ async fn answer(
     } => (
       format!("{address}/chat/completions"),
       key_file,
-      model,
+      model.as_ref().ok_or(OPENROUTER_UNNAMED)?,
       ("reasoning", serde_json::json!({"enabled": false})),
     ),
     Rung::Gemini { .. } => return Err("the Gemini rung is not built".into()),
@@ -564,6 +573,9 @@ pub async fn modes(settings: &Settings, pool: &NodePool) -> Vec<ModeInfo> {
             }
           }
         }
+        Rung::OpenRouter { model: None, .. } => {
+          ("unconfigured".to_string(), Some(OPENROUTER_UNNAMED.to_string()))
+        }
         Rung::OpenRouter {
           address, key_file, ..
         } => {
@@ -584,7 +596,10 @@ pub async fn modes(settings: &Settings, pool: &NodePool) -> Vec<ModeInfo> {
             Err(_) => ("unconfigured".to_string(), Some(format!("no key stands at {}", path.display()))),
           }
         }
-        Rung::Gemini { key_file, .. } => match key_file {
+        Rung::Gemini { key_file, model } => match key_file {
+          Some(f) if expand(f).exists() && model.is_none() => {
+            ("unconfigured".to_string(), Some(GEMINI_UNNAMED.to_string()))
+          }
           Some(f) if expand(f).exists() => ("ready".to_string(), None),
           _ => ("unconfigured".to_string(), Some("no Gemini key is configured".to_string())),
         },

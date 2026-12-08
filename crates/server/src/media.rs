@@ -426,9 +426,13 @@ pub async fn speech(settings: &Settings, wav: &Path, language: &str) -> Result<S
   if text.is_empty() {
     return Err("the speech model answered no words".into());
   }
+  let heard_in = json
+    .get("language")
+    .and_then(|l| l.as_str())
+    .ok_or("the speech model's transcript names no language")?;
   Ok(Speech {
     text,
-    language: json.get("language").and_then(|l| l.as_str()).unwrap_or(language).to_string(),
+    language: heard_in.to_string(),
     model: settings.speech.model.clone(),
     ms: started.elapsed().as_millis() as i64,
   })
