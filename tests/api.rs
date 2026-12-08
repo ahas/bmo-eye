@@ -736,10 +736,10 @@ async fn tool_see(service: &Service, labels: Value) -> (Value, String) {
     "session": {"holderName": "tester", "labels": labels},
   });
   let client = EyeClient::new(&service.base).with_token(&service.token);
-  (
-    eye_server::tool::answer(&call, &client, &eye_server::ground::Ground::whole_machine()).await,
-    path,
-  )
+  // The picture stands in the service's own folder, which is the ground the call is judged by: no hand keeps
+  // the machine whole, and the ground here is the one folder the call's source stands in.
+  let ground = eye_server::ground::Ground::own(vec![service.dir.clone()]);
+  (eye_server::tool::answer(&call, &client, &ground).await, path)
 }
 
 #[tokio::test]

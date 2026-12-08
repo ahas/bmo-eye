@@ -220,8 +220,9 @@ async fn command(step: Eye) -> Result<(), String> {
   let settings = Settings::load()?;
   let token = read_token(&settings)?;
   let client = EyeClient::new(format!("http://{}", settings.listen)).with_token(token);
-  // The sources are judged against the ground of the hand this command is run by before any look is made, so
-  // a step in an agent's turn reaches that agent's account's folders alone.
+  // The sources are judged against the folders the receiver answers for the hand this command is run by,
+  // before any look is made: a step in an agent's turn reaches that agent's account's folders alone, and a
+  // step whose ground cannot be read is refused rather than let reach every path.
   let ground = Ground::of(None, &settings).await?;
   match step {
     Eye::See(p) => put(&ground, client, Mode::See, p).await,

@@ -110,8 +110,9 @@ modes beside them.
 | `bmo eye look <lookId>` | prints one look |
 | `bmo eye modes` | prints the chains and what stands behind each rung |
 
-A source of this machine named on the command is judged by the hand running it: the account's own ground within
-an agent's turn, and the machine whole for every other step, as `docs/api.md`, 「What a caller asks」 states.
+A source of this machine named on the command is judged by the folders the receiver answers for the hand running
+it — the account's own ground, and a step whose ground cannot be read is refused — as `docs/api.md`, 「What a
+caller asks」 states.
 
 `--json` prints the member or the page exactly as the API answers it; `--format`, `--fps`, `--max-frames`,
 `--pages` and `--language` carry the mode's options. A verb waits for its look to end and prints it then;

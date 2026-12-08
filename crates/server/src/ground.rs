@@ -3,9 +3,10 @@
 //!
 //! A call acting for an account reaches that account's own folders and nothing else: every path its sources
 //! name is judged by an opening beneath one of them, so the file judged is the file the look later reads,
-//! nothing outward is followed, a link laid inside a folder leads nowhere out and `..` climbs nothing. A call
-//! that keeps the machine whole reaches every path, as it always did: the administrator's account, a run the
-//! job runner holds, and any hand the units answer for no account at all.
+//! nothing outward is followed, a link laid inside a folder leads nowhere out and `..` climbs nothing. No
+//! hand keeps the machine whole by an identity or a marker of its own: the folders that are the caller's own
+//! are the ones the receiver answers for the account the call acts as, and a call whose ground cannot be read
+//! is refused rather than let reach every path.
 //!
 //! The opening is the base library's, the one every unit taking a caller's path stands on. What is held here
 //! is only the reading of whom a call acts as and the ask of whose folders those are, which the receiver
@@ -22,10 +23,6 @@ use crate::config::Settings;
 /// The turn variable naming the agent the turn is, which the receiver answers a ground for.
 const AGENT_VARIABLE: &str = "BMO_TURN_AGENT";
 
-/// The job runner's marker, set once it holds its checkout's lock: a run carrying it is the deployment's own
-/// hand and keeps the machine whole.
-const JOB_VARIABLE: &str = "BMO_TASK_LOCKED";
-
 /// Where a call finds the receiver: its address and the token it takes, named by the environment the call is
 /// handed or by this file under the data root (the receiver's `docs/chat-mcp.md`, 「Where each unit is
 /// found」).
@@ -41,63 +38,49 @@ const DATA_DIR: &str = "BMO_DATA_DIR";
 /// through a link.
 pub const OUTSIDE: &str = "path-outside: the path is not one of the caller's own";
 
-/// Whom one call reaches on this machine.
-pub struct Ground(bmo_app_transport::Ground);
-
-impl Ground {
-  /// The standing of a call whose caller keeps the machine whole: a path opens where it stands, links and all.
-  pub fn whole_machine() -> Self {
-    Self(bmo_app_transport::Ground::WholeMachine)
-  }
-
-  /// The standing of a call that reaches these folders and nothing else. No folder is required to stand yet:
+/// Whom one call reaches on this machine: the folders that are the caller's own, and nothing else.
+pub struct Ground {
+  /// The folders the receiver answered for the account the call acts as. No folder is required to stand yet:
   /// an answered folder says where the caller's work may be, and the opening of a path decides by walking
   /// beneath it.
+  folders: Vec<PathBuf>,
+}
+
+impl Ground {
+  /// The standing of a call that reaches these folders and nothing else.
   pub fn own(folders: Vec<PathBuf>) -> Self {
-    Self(bmo_app_transport::Ground::Own(folders))
+    Self { folders }
   }
 
   /// The standing of the hand the call comes from, read afresh for every call. `session` is the record the
   /// tool host hands a call of its own; the command's own step carries none and is read from the environment
   /// alone.
   ///
-  /// A hand acting for no account is the deployment's own and keeps the machine whole. Every other hand is
-  /// answered by the receiver, which keeps whose account a turn acts as and which folders are that account's
-  /// own; its answer for the administrator's account is the machine whole too. Nothing is opened before that
-  /// answer has been read, and a call whose ground cannot be read is refused rather than let reach everything.
+  /// No hand keeps the machine whole by an identity or a marker of its own. The folders that are the caller's
+  /// own are the ones the receiver answers for the account the call acts as: a hand naming a turn's agent is
+  /// answered for that agent, and a hand naming neither agent nor account is answered for no supervisor, the
+  /// account the receiver stands the deployment's own hand under. A hand naming an account but no agent has no
+  /// supervisor the receiver can answer a ground for, and is refused. Nothing is opened before that answer has
+  /// been read, and a call whose ground cannot be read is refused rather than let reach every path.
   pub async fn of(session: Option<&Value>, settings: &Settings) -> Result<Self, String> {
-    // A job's run sits in an account's seat and is still the deployment's own hand: it is named no supervisor
-    // the receiver answers, and the material of its check stands outside every account's folder.
-    if variable(JOB_VARIABLE, session).is_some() {
-      return Ok(Self::whole_machine());
-    }
-
     let agent = variable(AGENT_VARIABLE, session);
 
-    // A hand naming neither an account nor a turn's agent is the deployment's own; a hand naming an account
-    // but no agent has no supervisor the receiver can answer a ground for.
-    if agent.is_none() && account(session).is_none() {
-      return Ok(Self::whole_machine());
-    }
-
-    let agent = agent.ok_or_else(|| {
-      format!(
+    // A hand naming an account but no agent's turn has no supervisor the receiver can answer a ground for.
+    if agent.is_none() && account(session).is_some() {
+      return Err(format!(
         "ground-unknown: the call acts for account {} but names no agent's turn, so whose folders are its own \
          cannot be read",
         account(session).unwrap_or_default()
-      )
-    })?;
+      ));
+    }
+
     let (address, token) = receiver(settings).ok_or_else(|| {
       format!(
         "ground-unknown: the receiver is named nowhere this call reads, so whose folders are the caller's own \
          cannot be read; it stands in {RECEIVER_FILE} under the data root"
       )
     })?;
-    let answered = acting_account(&address, &token, &agent).await?;
-
-    if answered.get("administrator").and_then(Value::as_bool) == Some(true) {
-      return Ok(Self::whole_machine());
-    }
+    let answered = acting_account(&address, &token, agent.as_deref()).await?;
 
     let folders: Vec<PathBuf> = answered
       .get("folders")
@@ -106,10 +89,11 @@ impl Ground {
       .unwrap_or_default();
 
     if folders.is_empty() {
-      return Err(format!(
-        "ground-unknown: the receiver answered no folder of {agent}'s own, so the look is refused rather than \
-         reaching the whole machine"
-      ));
+      return Err(
+        "ground-unknown: the receiver answered no folder of the caller's own, so the call is refused rather \
+         than let reach every path"
+          .to_string(),
+      );
     }
 
     Ok(Self::own(folders))
@@ -121,7 +105,7 @@ impl Ground {
   pub fn resolved(&self, word: &str) -> Result<String, String> {
     let named = absolute(word);
     let said = format!("the source {} is no file to look at", named.display());
-    let opened = self.0.open_read(&named).map_err(|why| refusing(&why, &said))?;
+    let opened = self.opening().open_read(&named).map_err(|why| refusing(&why, &said))?;
 
     if !opened.metadata().map_err(|why| refusing(&why, &said))?.is_file() {
       return Err(said);
@@ -135,11 +119,7 @@ impl Ground {
     let named = Path::new(path);
     let said = format!("{path} is no file to look at");
 
-    if matches!(self.0, bmo_app_transport::Ground::WholeMachine) {
-      return std::fs::metadata(named).map(|held| held.len()).map_err(|why| refusing(&why, &said));
-    }
-
-    let opened = self.0.open_read(named).map_err(|why| refusing(&why, &said))?;
+    let opened = self.opening().open_read(named).map_err(|why| refusing(&why, &said))?;
 
     Ok(opened.metadata().map_err(|why| refusing(&why, &said))?.len())
   }
@@ -147,7 +127,7 @@ impl Ground {
   /// The bytes of a path the call named, opened beneath its own ground and nowhere else.
   pub fn read(&self, path: &str) -> Result<Vec<u8>, String> {
     let mut opened = self
-      .0
+      .opening()
       .open_read(Path::new(path))
       .map_err(|why| refusing(&why, &format!("{path} does not read")))?;
     let mut bytes = Vec::new();
@@ -158,20 +138,22 @@ impl Ground {
 
     Ok(bytes)
   }
-}
 
-impl std::fmt::Debug for Ground {
-  /// This unit's own folders, or the machine whole: enough to say what a refused call was reaching for.
-  fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-    match &self.0 {
-      bmo_app_transport::Ground::WholeMachine => out.write_str("the machine whole"),
-      bmo_app_transport::Ground::Own(folders) => out.debug_tuple("own").field(folders).finish(),
-    }
+  /// The base library's opening of these folders: the one opening every unit taking a caller's path stands on,
+  /// which walks every path beneath them and follows nothing outward.
+  fn opening(&self) -> bmo_app_transport::Ground {
+    bmo_app_transport::Ground::Own(self.folders.clone())
   }
 }
 
-/// The account a call acts for, as the session record names it: none where it records no owner account, which
-/// is the deployment's own hand.
+impl std::fmt::Debug for Ground {
+  /// The folders the call reaches and nothing else: enough to say what a refused call was reaching for.
+  fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    out.debug_tuple("own").field(&self.folders).finish()
+  }
+}
+
+/// The account a call acts for, as the session record names it: none where it records no owner account.
 fn account(session: Option<&Value>) -> Option<String> {
   let named = session?.get("ownerAccount")?;
 
@@ -297,12 +279,19 @@ fn env_file(path: &Path) -> BTreeMap<String, String> {
     .collect()
 }
 
-/// The account the receiver says a supervisor's turn acts as, with the folders that are its own.
-async fn acting_account(address: &str, token: &str, agent: &str) -> Result<Value, String> {
+/// The account the receiver says a hand acts as, with the folders that are its own. A hand naming a turn's
+/// agent is answered for that agent; a hand naming none is answered for no supervisor, the account the
+/// receiver stands the deployment's own hand under. Nothing of the answer is read but the folders: no field
+/// of it opens a path of its own.
+async fn acting_account(address: &str, token: &str, agent: Option<&str>) -> Result<Value, String> {
   let client = bmo_app_transport::client(address)
     .map_err(|why| format!("ground-unknown: the road to the receiver does not build: {why}"))?;
+  let asked = match agent {
+    Some(name) => format!("{address}/acting-account?supervisor={}", url_escape(name)),
+    None => format!("{address}/acting-account"),
+  };
   let answer = client
-    .get(format!("{address}/acting-account?supervisor={}", url_escape(agent)))
+    .get(asked)
     .bearer_auth(token)
     .send()
     .await

@@ -96,22 +96,23 @@ An `upload` source's id is also taken as `upload_id`, the name some callers send
 where its bytes are a video file; a YouTube link and any other video page address are `url` sources,
 downloaded on the node with `yt-dlp` (`docs/modes.md`, 「watch: video」).
 
-**A `path` source is judged where it is named**, by the hand naming it and before any look is made. A turn's
-own call reaches the folders that are its account's own and nothing else, and whose folders those are the
-receiver answers for a turn's supervisor (bmo-receiver's `docs/room-files.md`, 「Tools that take a path」), the
-supervisor named by the run a resident program's place says is going, else by the record's variables: the
-isolation home of the account, the work folder of each agent it owns, and the kept files, the pictures and the
-outbox of every room it stands in. The hand that keeps the machine whole reaches every path, as it always did:
-the administrator's account, a run the job runner holds, and any hand the units answer for no account at all,
-which is what a step of the command run outside an agent's turn is. A path beyond the caller's ground is refused
-with one sentence, `path-outside: the path is not one of the caller's own`, which says nothing of the file it
-refused: a path that stands, one that does not, and one that runs out of the caller's own folder through a link
-are answered alike. The word is resolved to the place it stands for before it is judged, so the file the
-judgement passed is the file the look reads, and the source is recorded as that place.
+**A `path` source is judged where it is named**, by the hand naming it and before any look is made. Every call
+reaches the folders that are the account it acts as's own and nothing else, and whose folders those are the
+receiver answers for the account the call acts as (bmo-receiver's `docs/room-files.md`, 「Tools that take a
+path」): the isolation home of the account, the work folder of each agent it owns, and the kept files, the
+pictures and the outbox of every room it stands in. No hand keeps the machine whole by an identity or a marker
+of its own: neither the administrator's account, nor a run the job runner holds, nor a step of the command run
+outside an agent's turn has a path opened by its own. The turn's agent is named by the run a resident program's
+place says is going, else by the record's variables, and a hand naming neither agent nor account is answered for
+no supervisor, the account the receiver stands the deployment's own hand under. A path beyond the caller's
+ground is refused with one sentence, `path-outside: the path is not one of the caller's own`, which says nothing
+of the file it refused: a path that stands, one that does not, and one that runs out of the caller's own folder
+through a link are answered alike. The word is resolved to the place it stands for before it is judged, so the
+file the judgement passed is the file the look reads, and the source is recorded as that place.
 
 Reaching these routes at all takes the unit's token, which the deployment's own hand and the tool it places
 hold; the judgement above is what binds a turn's own call. A ground that cannot be read refuses the call rather
-than being answered with the whole machine.
+than let reach every path.
 
 **A look:**
 

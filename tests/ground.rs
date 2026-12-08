@@ -1,6 +1,7 @@
 //! Whom one call reaches on this machine, and how the source it names by path is judged (`docs/api.md`,
-//! 「What a caller asks」): the folders that are the account's own, the machine whole for the hand that keeps
-//! it, and the one sentence for a path beyond that ground, standing or not.
+//! 「What a caller asks」): the folders that are the account's own and nothing else — answered by the receiver
+//! for the account the call acts as, and by no identity or marker of the call's own — and the one sentence
+//! for a path beyond that ground, standing or not.
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -188,14 +189,40 @@ fn a_word_of_the_callers_own_folder_is_taken_where_it_stands() {
   );
 }
 
-#[test]
-fn a_hand_keeping_the_machine_whole_reaches_every_source() {
-  let scratch = Scratch::new("machine");
-  let ground = Ground::whole_machine();
+#[tokio::test]
+async fn an_administrators_turn_is_judged_by_its_answered_folders_and_no_flag_of_its_own_opens_any() {
+  let scratch = Scratch::new("administrator");
+  // The receiver answers the administrator's account the folders that are its own like every other: the flag
+  // stands in the answer and nothing of the answer is read but the folders.
+  let (answered, _) = receiver(json!({
+    "supervisor": "agent-a",
+    "account": 1,
+    "administrator": true,
+    "folders": [word(&scratch.home)],
+  }))
+  .await;
+  scratch.keeps_receiver(&answered);
 
-  assert_eq!(ground.resolved(&word(&scratch.private())).unwrap(), word(&scratch.private()));
-  assert_eq!(ground.read(&word(&scratch.private())).unwrap(), PRIVATE);
-  assert_eq!(ground.measure(&word(&scratch.private())).unwrap(), PRIVATE.len() as u64);
+  let ground = Ground::of(Some(&turn(Some("agent-a"))), &scratch.settings()).await.unwrap();
+
+  assert_eq!(ground.resolved(&word(&scratch.mine())).unwrap(), word(&scratch.mine()));
+  assert_eq!(
+    ground.resolved(&word(&scratch.private())).expect_err("the owner's file is no ground"),
+    OUTSIDE
+  );
+
+  // An administrator's turn the receiver answers no folder of is refused like every other: the flag opens
+  // nothing of its own.
+  let (without, _) =
+    receiver(json!({ "supervisor": "agent-a", "account": 1, "administrator": true })).await;
+  let kept = scratch.root.join("env/receiver.env");
+  std::fs::write(&kept, format!("RECEIVER_ADDRESS={without}\nRECEIVER_TOKEN=a-token\n")).unwrap();
+
+  let refused = Ground::of(Some(&turn(Some("agent-a"))), &scratch.settings())
+    .await
+    .expect_err("no folder is no ground");
+
+  assert!(refused.contains("no folder"), "{refused}");
 }
 
 #[tokio::test]
@@ -266,27 +293,37 @@ async fn a_resident_programs_turn_is_read_off_the_run_its_place_names() {
 }
 
 #[tokio::test]
-async fn the_administrators_turn_and_a_run_the_job_runner_holds_keep_the_machine_whole() {
-  let scratch = Scratch::new("whole");
-  let (address, _) =
-    receiver(json!({ "supervisor": "agent-a", "account": 1, "administrator": true })).await;
+async fn a_runs_marker_and_a_step_without_a_record_hold_no_exception_of_their_own() {
+  let scratch = Scratch::new("marker");
+  let (address, _) = receiver(json!({
+    "supervisor": "agent-a",
+    "account": ACCOUNT,
+    "folders": [word(&scratch.home)],
+  }))
+  .await;
   scratch.keeps_receiver(&address);
 
-  let administrator = Ground::of(Some(&turn(Some("agent-a"))), &scratch.settings()).await.unwrap();
-
-  assert_eq!(administrator.read(&word(&scratch.private())).unwrap(), PRIVATE);
-
-  // A job's run sits in an account's seat and is still the deployment's own hand, read before any unit is asked.
+  // A run the job runner holds carries its marker and is judged by the folders answered for its turn's agent
+  // like every other: the marker opens nothing of its own.
   let mut running = turn(Some("agent-a"));
   running["variables"]["BMO_TASK_LOCKED"] = json!("1");
   let held = Ground::of(Some(&running), &scratch.settings()).await.unwrap();
 
-  assert_eq!(held.read(&word(&scratch.private())).unwrap(), PRIVATE);
+  assert_eq!(held.read(&word(&scratch.mine())).unwrap(), MINE);
+  assert_eq!(
+    held.resolved(&word(&scratch.private())).expect_err("the marker reaches nothing"),
+    OUTSIDE
+  );
 
-  // A step of the command, carrying no record at all, is the deployment's own hand too.
+  // A step of the command, carrying no record at all, is answered for no supervisor — the account the
+  // receiver stands the deployment's own hand under — and judged by the folders that answer.
   let command = Ground::of(None, &scratch.settings()).await.unwrap();
 
-  assert_eq!(command.read(&word(&scratch.private())).unwrap(), PRIVATE);
+  assert_eq!(command.read(&word(&scratch.mine())).unwrap(), MINE);
+  assert_eq!(
+    command.resolved(&word(&scratch.private())).expect_err("no record reaches nothing"),
+    OUTSIDE
+  );
 
   // A hand naming an agent's turn but carrying no account is still a turn's: the receiver answers whose it is.
   let shell =
@@ -294,11 +331,7 @@ async fn the_administrators_turn_and_a_run_the_job_runner_holds_keep_the_machine
       .await
       .unwrap();
 
-  assert_eq!(
-    shell.read(&word(&scratch.private())).unwrap(),
-    PRIVATE,
-    "the receiver answered an administrator's turn"
-  );
+  assert_eq!(shell.read(&word(&scratch.mine())).unwrap(), MINE);
 }
 
 #[tokio::test]

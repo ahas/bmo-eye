@@ -79,7 +79,7 @@ pub fn asks_hand_off(mode: Mode, session: &Value) -> bool {
 /// The tool result of one call, as the tool host hands it: the entry, its arguments and the session record.
 /// Whom the call comes from is read before its source is named to the service, so a call reaching for a file
 /// of somebody else's is refused without a look being made, and a call whose ground cannot be read is refused
-/// too rather than answered with the whole machine.
+/// too rather than let reach every path.
 pub async fn answer(call: &Value, client: &EyeClient, ground: &Ground) -> Value {
   let look = match asked(ground, call) {
     Ok(new) => new,
