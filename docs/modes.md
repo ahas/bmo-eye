@@ -18,10 +18,12 @@ settings name and the hosted backends, and the vision unit itself holds no weigh
 - **The chain is asked in order, and the first backend that answers answers the look.** A rung that cannot
   be reached, or that fails, is recorded and the next is asked. The look's `chain` is the whole attempt
   (`docs/api.md`, 「The chain report」).
-- **The local rung is the same list of nodes in every mode, in the settings' order.** Each node the
-  `[local]` section names is one rung, and the next is asked when one does not answer. No node is named by
-  default, and then the chain starts at the hosted backends. In the measured set the first node carries the
-  general pack, the best at Korean, and the nodes after it the Coder pack.
+- **The local nodes are one pool, and each look is sent to an idle node.** Every node the `[local]` section
+  names reads one look at a time: a look is sent to a free node and waits while every node reads one, so as
+  many looks are answered at once as there are nodes and the rest wait their turn. A node that fails is
+  recorded and the next idle node is asked. No node is named by default, and then the chain starts at the
+  hosted backends. In the measured set the first node carries the general pack, the best at Korean, and the
+  nodes after it the Coder pack.
 - **A picture is 300 tokens and seconds of the node's CPU.** That is what bounds a look: a few images in a
   `see` or `read`, a handful of frames in a `watch`.
 - **An answer cut before its end is no answer.** A backend that stops at its token cap, or answers no words,
@@ -51,7 +53,7 @@ image is sent as it stands: the node's reader scales it to the picture it encode
 
 | Order | Backend | Answers |
 |---|---|---|
-| 1 | `local`, each node the settings name in order | the answer, from the node's model |
+| 1 | `local`, an idle node among those the settings name | the answer, from the node's model |
 | 2 | `openrouter` | the answer, from the model the settings name |
 | 3 | `caller` | hands the images over |
 
@@ -73,7 +75,7 @@ page shows.
 
 | Order | Backend | Answers |
 |---|---|---|
-| 1 | `local`, each node the settings name in order | the transcription |
+| 1 | `local`, an idle node among those the settings name | the transcription |
 | 2 | `openrouter` | the transcription |
 | 3 | `caller` | hands the pages over |
 
@@ -127,7 +129,7 @@ said as well as on what was shown; the transcript itself stands in the video's l
 
 | Order | Backend | Answers |
 |---|---|---|
-| 1 | `local`, each node the settings name in order | the answer, from the frames and the transcript |
+| 1 | `local`, an idle node among those the settings name | the answer, from the frames and the transcript |
 | 2 | `gemini` | the video natively, where a key is configured and the source is a link or an upload |
 | 3 | `caller` | hands the source over, for a video a caller's own model takes |
 

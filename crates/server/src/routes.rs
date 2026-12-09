@@ -20,6 +20,7 @@ use sha2::Digest as _;
 use crate::chain::{Chain, modes};
 use crate::config::{Settings, expand};
 use crate::media::{self, Material};
+use crate::pool::NodePool;
 use crate::store::{Outcome, Store};
 
 #[derive(Clone)]
@@ -27,6 +28,7 @@ pub struct App {
   pub settings: Arc<Settings>,
   pub store: Store,
   pub token: Arc<String>,
+  pub pool: Arc<NodePool>,
 }
 
 /// The largest upload of a picture or a document.
@@ -130,7 +132,7 @@ pub async fn readiness(app: &Arc<App>) -> Stands {
   if let Err(why) = app.store.readable() {
     return Stands::Store { why };
   }
-  let chains = modes(&app.settings).await;
+  let chains = modes(&app.settings, &app.pool).await;
   let rungs = chains
     .iter()
     .flat_map(|chain| chain.chain.iter())
@@ -473,7 +475,7 @@ async fn delete_upload(State(app): State<Arc<App>>, Path(word): Path<String>) ->
 }
 
 async fn get_modes(State(app): State<Arc<App>>) -> Response {
-  Json(modes(&app.settings).await).into_response()
+  Json(modes(&app.settings, &app.pool).await).into_response()
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -710,7 +712,7 @@ async fn prepare_and_answer(app: &Arc<App>, look: &Look, mode: Mode) -> Outcome 
         images: vec![image],
         ..Material::default()
       };
-      let outcome = chain.walk(settings, mode, &look.options, &one, &kinds).await;
+      let outcome = chain.walk(settings, &app.pool, mode, &look.options, &one, &kinds).await;
       match &outcome.answer {
         Some(a) => collected.push(Page {
           page: i as i64 + 1,
@@ -734,5 +736,5 @@ async fn prepare_and_answer(app: &Arc<App>, look: &Look, mode: Mode) -> Outcome 
     return outcome;
   }
   let chain = Chain::for_mode(settings, mode);
-  chain.walk(settings, mode, &look.options, &material, &kinds).await
+  chain.walk(settings, &app.pool, mode, &look.options, &material, &kinds).await
 }

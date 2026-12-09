@@ -7,9 +7,10 @@ how a picture reaches it, what a picture costs, and where the vision unit itself
 
 ## The local engine nodes
 
-The settings' `[local]` section lists the nodes, in the order the chain asks them, each with a `name`, the
-`address` it answers on, the `model` name it carries and the `key_file` holding its key. No node is named by
-default: with the list empty, every look starts at the hosted backends.
+The settings' `[local]` section lists the nodes, each with a `name`, the `address` it answers on, the `model`
+name it carries and the `key_file` holding its key. The service sends each look to an idle node among them and
+answers as many looks at once as there are nodes, the rest waiting their turn (`docs/modes.md`). No node is
+named by default: with the list empty, every look starts at the hosted backends.
 
 A node answers OpenAI's `/v1/chat/completions` with a vision-language model and its projector loaded — a
 llama.cpp-compatible engine over a GGUF build of the Qwen3.8-Flash-Next family and its `mmproj` file is

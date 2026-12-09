@@ -6,8 +6,10 @@ use std::sync::Arc;
 
 use bmo_eye_client::*;
 use clap::{Parser, Subcommand};
+use eye_server::chain;
 use eye_server::config::{Settings, expand};
 use eye_server::ground::Ground;
+use eye_server::pool::NodePool;
 use eye_server::routes::{App, app};
 use eye_server::store::Store;
 use eye_server::token::read_or_make_token;
@@ -193,10 +195,12 @@ async fn serve(settings: Option<PathBuf>) -> Result<(), String> {
   let token = read_or_make_token(&expand(&settings.token_file))?;
   let store = Store::open(&root)?;
   let listen = settings.listen.clone();
+  let pool = Arc::new(NodePool::new(chain::local_rungs(&settings)));
   let app = app(App {
     settings: Arc::new(settings),
     store: store.clone(),
     token: Arc::new(token),
+    pool,
   });
   let listener = tokio::net::TcpListener::bind(&listen).await.map_err(|e| format!("{listen}: {e}"))?;
   // Only the server that holds the port closes what a stopped one left open; one that cannot bind leaves a

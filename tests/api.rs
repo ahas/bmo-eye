@@ -38,6 +38,46 @@ async fn stand_in(reply: Reply) -> (String, Received) {
   (format!("{addr}"), received)
 }
 
+/// A stand-in node that holds every request it is sent until the test releases it, so a test can keep the
+/// node busy while another look arrives. The receiver fires once a request is held; the gates hand out
+/// the releases, each letting one held request answer.
+async fn stand_in_held(
+  reply: Reply,
+) -> (
+  String,
+  Received,
+  tokio::sync::mpsc::Receiver<()>,
+  Arc<Mutex<Vec<tokio::sync::oneshot::Sender<()>>>>,
+) {
+  let received: Received = Arc::default();
+  let kept = received.clone();
+  let gates: Arc<Mutex<Vec<tokio::sync::oneshot::Sender<()>>>> = Arc::default();
+  let g = gates.clone();
+  let (held_tx, held_rx) = tokio::sync::mpsc::channel(8);
+  let chat = post(move |Json(body): Json<Value>| {
+    let answer = reply(&body);
+    let kept = kept.clone();
+    let g = g.clone();
+    let held_tx = held_tx.clone();
+    async move {
+      kept.lock().unwrap().push(body);
+      let (release_tx, release_rx) = tokio::sync::oneshot::channel();
+      g.lock().unwrap().push(release_tx);
+      let _ = held_tx.send(()).await;
+      let _ = release_rx.await;
+      Json(answer)
+    }
+  });
+  let router = Router::new()
+    .route("/health", get(|| async { Json(serde_json::json!({"status": "ok", "images": true})) }))
+    .route("/v1/chat/completions", chat.clone())
+    .route("/chat/completions", chat);
+  let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+  let addr = listener.local_addr().unwrap();
+  tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+  (format!("{addr}"), received, held_rx, gates)
+}
+
 /// A reply that counts the pictures it was sent, as a local engine's timing block reports them.
 fn counting() -> Reply {
   Arc::new(|body| {
@@ -69,7 +109,12 @@ struct Service {
 }
 
 async fn service_with(nodes: Vec<(&str, Reply)>, openrouter: Option<Reply>) -> Service {
-  service_on(nodes, openrouter, None, None).await
+  let mut addrs = Vec::new();
+  for (name, reply) in nodes {
+    let (address, _) = stand_in(reply).await;
+    addrs.push((name.to_string(), address));
+  }
+  service_on(addrs, openrouter, None, None).await
 }
 
 /// A service whose one node is set up at an address nothing answers on.
@@ -80,8 +125,10 @@ async fn service_with_node_nobody_answers() -> Service {
   service_on(Vec::new(), None, Some(address), None).await
 }
 
+/// A service over the local nodes named by their addresses, so a test can stand one of them up itself
+/// (a node that holds its requests, say) and still share the rest of the harness.
 async fn service_on(
-  nodes: Vec<(&str, Reply)>,
+  nodes: Vec<(String, String)>,
   openrouter: Option<Reply>,
   silent_node: Option<String>,
   gate: Option<String>,
@@ -97,10 +144,9 @@ async fn service_on(
     ..Settings::default()
   };
   settings.local.nodes = Vec::new();
-  for (name, reply) in nodes {
-    let (address, _) = stand_in(reply).await;
+  for (name, address) in nodes {
     settings.local.nodes.push(eye_server::config::Node {
-      name: name.into(),
+      name,
       address,
       model: "qwen3.8-flash-next-iq3_s".into(),
       key_file: "/dev/null".into(),
@@ -136,10 +182,12 @@ async fn service_on(
   }
   let store = Store::open(&dir).unwrap();
   let token = "test-token".to_string();
+  let pool = Arc::new(eye_server::pool::NodePool::new(eye_server::chain::local_rungs(&settings)));
   let router = app(App {
     settings: Arc::new(settings),
     store,
     token: Arc::new(token.clone()),
+    pool,
   });
   let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
   let addr = listener.local_addr().unwrap();
@@ -723,6 +771,92 @@ async fn a_look_that_asks_for_the_hand_off_ends_on_the_caller() {
   let _ = std::fs::remove_dir_all(service.dir);
 }
 
+#[tokio::test]
+async fn a_busy_node_is_passed_over_for_a_free_one() {
+  // The first node holds every request, so a look sent while it reads one must go to the second.
+  let (first, _held_received, mut held, gates) = stand_in_held(chat("one", "stop")).await;
+  let (second, _) = stand_in(chat("two", "stop")).await;
+  let service =
+    service_on(vec![("first".into(), first), ("second".into(), second)], None, None, None).await;
+  let client = EyeClient::new(&service.base).with_token(&service.token);
+  let upload = client.upload(png(), "image/png").await.unwrap();
+  // The first look takes the first node, which holds it.
+  let _held_look = client
+    .create(
+      &NewLook {
+        mode: Mode::See,
+        question: "who is shown?".into(),
+        sources: vec![SourceRef::Upload {
+          upload_id: upload.id,
+        }],
+        options: NewOptions::default(),
+        labels: Default::default(),
+      },
+      0,
+    )
+    .await
+    .unwrap();
+  held.recv().await.unwrap();
+  // The second look finds the first node busy and is answered by the second.
+  let next = client
+    .create(
+      &NewLook {
+        mode: Mode::See,
+        question: "who is shown?".into(),
+        sources: vec![SourceRef::Upload {
+          upload_id: upload.id,
+        }],
+        options: NewOptions::default(),
+        labels: Default::default(),
+      },
+      30_000,
+    )
+    .await
+    .unwrap();
+  assert_eq!(next.state, "done", "{:?}", next.error);
+  assert_eq!(next.backend.as_ref().unwrap().node.as_deref(), Some("second"));
+  assert_eq!(next.answer.unwrap().text, "two");
+  // Let the held look finish.
+  let release = gates.lock().unwrap().remove(0);
+  let _ = release.send(());
+  let _ = std::fs::remove_dir_all(service.dir);
+}
+
+#[tokio::test]
+async fn a_node_reading_a_look_stands_busy_in_the_modes() {
+  let (first, _held_received, mut held, gates) = stand_in_held(chat("one", "stop")).await;
+  let (second, _) = stand_in(chat("two", "stop")).await;
+  let service =
+    service_on(vec![("first".into(), first), ("second".into(), second)], None, None, None).await;
+  let client = EyeClient::new(&service.base).with_token(&service.token);
+  let upload = client.upload(png(), "image/png").await.unwrap();
+  let _held_look = client
+    .create(
+      &NewLook {
+        mode: Mode::See,
+        question: "who is shown?".into(),
+        sources: vec![SourceRef::Upload {
+          upload_id: upload.id,
+        }],
+        options: NewOptions::default(),
+        labels: Default::default(),
+      },
+      0,
+    )
+    .await
+    .unwrap();
+  held.recv().await.unwrap();
+  let modes = client.modes().await.unwrap();
+  let see = modes.iter().find(|m| m.mode == "see").unwrap();
+  let busy = see.chain.iter().find(|r| r.node.as_deref() == Some("first")).unwrap();
+  assert_eq!(busy.state, "busy", "{:?}", busy.reason);
+  let free = see.chain.iter().find(|r| r.node.as_deref() == Some("second")).unwrap();
+  assert_eq!(free.state, "ready");
+  let release = gates.lock().unwrap().remove(0);
+  let _ = release.send(());
+  let _ = std::fs::remove_dir_all(service.dir);
+}
+
 /// One call of the tool host's to `eye/see` at a picture on disk, under a session record whose labels are `labels`.
 async fn tool_see(service: &Service, labels: Value) -> (Value, String) {
   let picture = service.dir.join("picture.png");
@@ -841,7 +975,8 @@ async fn a_korean_question_reaches_the_model_in_english_and_asks_for_a_korean_an
       kept.lock().unwrap().push(body.clone());
       serde_json::json!({"choices": [{"message": {"content": "an answer"}, "finish_reason": "stop"}]})
     });
-    let service = service_on(vec![("stand-in", reply)], None, None, Some(gate)).await;
+    let (address, _) = stand_in(reply).await;
+    let service = service_on(vec![("stand-in".to_string(), address)], None, None, Some(gate)).await;
     let client = EyeClient::new(&service.base).with_token(&service.token);
     let upload = client.upload(png(), "image/png").await.unwrap();
     let look = client
@@ -882,7 +1017,8 @@ async fn a_question_goes_as_written_where_no_gate_answers() {
     kept.lock().unwrap().push(body.clone());
     serde_json::json!({"choices": [{"message": {"content": "an answer"}, "finish_reason": "stop"}]})
   });
-  let service = service_on(vec![("stand-in", reply)], None, None, Some(silent)).await;
+  let (address, _) = stand_in(reply).await;
+  let service = service_on(vec![("stand-in".to_string(), address)], None, None, Some(silent)).await;
   let client = EyeClient::new(&service.base).with_token(&service.token);
   let upload = client.upload(png(), "image/png").await.unwrap();
   let look = client

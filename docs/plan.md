@@ -81,8 +81,10 @@ One binary, `bmo-eye`, a Rust workspace at this repository's root.
 - **The chain** is code, not configuration: each mode's chain is the list `docs/modes.md` states, and each
   backend answers one trait — whether it takes a look's sources, how it reads them, and what it answers. A
   backend that is not configured answers `unconfigured` and is skipped.
-- **The local backend** stands once per node the settings' `[local]` section lists, in its order, each
-  with the node's address, key and model name; none is listed by default. It sends the pictures as `data:` URLs with thinking off.
+- **The local backend** stands once per node the settings' `[local]` section lists, each with the node's
+  address, key and model name; none is listed by default. The nodes are one pool: a look is sent to an idle
+  node and as many are answered at once as there are nodes (`docs/modes.md`). It sends the pictures as
+  `data:` URLs with thinking off.
 - **The video path** is ffmpeg on the service's machine for frames and audio, and the speech node's CPU whisper, reached
   through the jake hub's control API, for the speech. Neither touches a card.
 - **The hosted backends** are called by the service itself: OpenRouter with the key the data root holds, and

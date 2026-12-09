@@ -5,6 +5,7 @@ use bmo_eye_client::*;
 
 use crate::config::{Settings, expand};
 use crate::media::{Material, message};
+use crate::pool::NodePool;
 use crate::store::Outcome;
 
 /// One rung of a mode's chain.
@@ -65,6 +66,22 @@ impl Rung {
   }
 }
 
+/// The local rungs, one per node the settings name, in their order. The chain and the node pool are both
+/// built from these, so a pool node and its rung are the same node in the same place.
+pub fn local_rungs(settings: &Settings) -> Vec<Rung> {
+  settings
+    .local
+    .nodes
+    .iter()
+    .map(|n| Rung::Local {
+      node: n.name.clone(),
+      address: n.address.clone(),
+      model: n.model.clone(),
+      key_file: n.key_file.clone(),
+    })
+    .collect()
+}
+
 /// A look's chain.
 pub struct Chain {
   pub rungs: Vec<Rung>,
@@ -72,17 +89,7 @@ pub struct Chain {
 
 impl Chain {
   pub fn for_mode(settings: &Settings, mode: Mode) -> Chain {
-    let mut rungs: Vec<Rung> = settings
-      .local
-      .nodes
-      .iter()
-      .map(|n| Rung::Local {
-        node: n.name.clone(),
-        address: n.address.clone(),
-        model: n.model.clone(),
-        key_file: n.key_file.clone(),
-      })
-      .collect();
+    let mut rungs: Vec<Rung> = local_rungs(settings);
     if settings.hosted.openrouter.enabled {
       rungs.push(Rung::OpenRouter {
         address: settings.hosted.openrouter.address.clone(),
@@ -110,12 +117,7 @@ impl Chain {
     source_kinds: &[String],
   ) -> Result<(), String> {
     match rung {
-      Rung::Local { .. } => {
-        if material.images.is_empty() && mode != Mode::Read {
-          return Err("no picture was taken from the source".into());
-        }
-        Ok(())
-      }
+      Rung::Local { .. } => takes_local(mode, material),
       Rung::OpenRouter { key_file, .. } => {
         let path = expand(key_file);
         match std::fs::read_to_string(&path) {
@@ -150,17 +152,84 @@ impl Chain {
     }
   }
 
-  /// Walk the chain and answer from the first rung that does.
+  /// Walk the chain and answer from the first backend that does. The local nodes are asked through the
+  /// pool: a free node is taken and the look sent to it, and a node that fails is let go and the next
+  /// free node asked, each node at most once. The hosted backends are asked in their order after them.
   pub async fn walk(
     &self,
     settings: &Settings,
+    pool: &NodePool,
     mode: Mode,
     options: &Options,
     material: &Material,
     source_kinds: &[String],
   ) -> Outcome {
     let mut chain: Vec<ChainEntry> = Vec::new();
-    for rung in &self.rungs {
+    // The local nodes, asked through the pool: one free node at a time, each node at most once.
+    if !pool.is_empty() {
+      match takes_local(mode, material) {
+        Err(why) => chain.push(ChainEntry {
+          backend: "local".into(),
+          node: None,
+          model: None,
+          state: "skipped".into(),
+          reason: Some(why),
+          ms: 0,
+        }),
+        Ok(()) => {
+          let mut tried: Vec<usize> = Vec::new();
+          loop {
+            let guard = match pool.acquire(&tried).await {
+              Some(guard) => guard,
+              None => break,
+            };
+            let started = std::time::Instant::now();
+            let rung = guard.rung().clone();
+            let node = rung.node();
+            let model = rung.model();
+            let index = guard.index();
+            let replied = answer(settings, &rung, mode, material)
+              .await
+              .and_then(|reply| shaped(reply, &options.format));
+            drop(guard);
+            match replied {
+              Ok(reply) => {
+                chain.push(ChainEntry {
+                  backend: "local".into(),
+                  node: node.clone(),
+                  model: model.clone(),
+                  state: "answered".into(),
+                  reason: None,
+                  ms: started.elapsed().as_millis() as i64,
+                });
+                return answered(
+                  chain,
+                  "local",
+                  node,
+                  model,
+                  reply,
+                  material,
+                  answer_format(mode, &options.format),
+                );
+              }
+              Err(why) => {
+                chain.push(ChainEntry {
+                  backend: "local".into(),
+                  node,
+                  model,
+                  state: "failed".into(),
+                  reason: Some(why),
+                  ms: started.elapsed().as_millis() as i64,
+                });
+                tried.push(index);
+              }
+            }
+          }
+        }
+      }
+    }
+    // The hosted backends, in their order.
+    for rung in self.rungs.iter().filter(|rung| !matches!(rung, Rung::Local { .. })) {
       let started = std::time::Instant::now();
       let mut entry = ChainEntry {
         backend: rung.name().into(),
@@ -201,28 +270,15 @@ impl Chain {
             entry.state = "answered".into();
             entry.ms = started.elapsed().as_millis() as i64;
             chain.push(entry);
-            return Outcome {
-              backend: Some(BackendRef {
-                name: rung.name().into(),
-                node: rung.node(),
-                model: rung.model(),
-              }),
+            return answered(
               chain,
-              answer: Some(Answer {
-                text: reply.text,
-                format: answer_format(mode, &options.format),
-              }),
-              speech: material.speech.clone(),
-              frames: material.frames.clone(),
-              pages: material.pages.clone(),
-              usage: Usage {
-                prompt_tokens: reply.prompt_tokens,
-                output_tokens: reply.output_tokens,
-                first_token_ms: reply.first_token_ms,
-                total_ms: Some(reply.total_ms),
-              },
-              error: None,
-            };
+              rung.name(),
+              rung.node(),
+              rung.model(),
+              reply,
+              material,
+              answer_format(mode, &options.format),
+            );
           }
           Err(why) => {
             entry.state = "failed".into();
@@ -238,6 +294,50 @@ impl Chain {
       chain,
       ..Outcome::default()
     }
+  }
+}
+
+/// Whether a local node takes the look at all. The rule is the same for every node, so the pool asks it
+/// once for the whole local phase instead of per node.
+fn takes_local(mode: Mode, material: &Material) -> Result<(), String> {
+  if material.images.is_empty() && mode != Mode::Read {
+    return Err("no picture was taken from the source".into());
+  }
+  Ok(())
+}
+
+/// The outcome of a look a backend answered: the backend that answered, the answer in the format given,
+/// and the look's material carried along.
+fn answered(
+  chain: Vec<ChainEntry>,
+  name: &str,
+  node: Option<String>,
+  model: Option<String>,
+  reply: Reply,
+  material: &Material,
+  format: String,
+) -> Outcome {
+  Outcome {
+    backend: Some(BackendRef {
+      name: name.into(),
+      node,
+      model,
+    }),
+    chain,
+    answer: Some(Answer {
+      text: reply.text,
+      format,
+    }),
+    speech: material.speech.clone(),
+    frames: material.frames.clone(),
+    pages: material.pages.clone(),
+    usage: Usage {
+      prompt_tokens: reply.prompt_tokens,
+      output_tokens: reply.output_tokens,
+      first_token_ms: reply.first_token_ms,
+      total_ms: Some(reply.total_ms),
+    },
+    error: None,
   }
 }
 
@@ -424,25 +524,31 @@ fn whole_answer(value: &serde_json::Value, cap: i64) -> Result<String, String> {
   Ok(content.to_string())
 }
 
-/// The chains as `GET /modes` shows them: what each rung is and whether it stands now.
-pub async fn modes(settings: &Settings) -> Vec<ModeInfo> {
+/// The chains as `GET /modes` shows them: what each rung is and whether it stands now. A local node that
+/// reads a look now stands `busy`.
+pub async fn modes(settings: &Settings, pool: &NodePool) -> Vec<ModeInfo> {
   let mut out = Vec::new();
   for mode in [Mode::See, Mode::Read, Mode::Watch] {
     let chain = Chain::for_mode(settings, mode);
     let mut rungs = Vec::new();
+    let mut local = 0;
     for rung in &chain.rungs {
       let (state, reason) = match rung {
         Rung::Local { address, .. } => {
-          match reqwest::Client::new().get(format!("http://{address}/health")).send().await {
-            Ok(r) if r.status().is_success() => match r.json::<serde_json::Value>().await {
-              Ok(v) if v.get("images").and_then(|i| i.as_bool()) == Some(true) => {
-                ("ready".to_string(), None)
-              }
-              Ok(_) => ("down".to_string(), Some("the node reads no pictures".to_string())),
+          if pool.busy(local) {
+            ("busy".to_string(), Some("the node reads a look now".to_string()))
+          } else {
+            match reqwest::Client::new().get(format!("http://{address}/health")).send().await {
+              Ok(r) if r.status().is_success() => match r.json::<serde_json::Value>().await {
+                Ok(v) if v.get("images").and_then(|i| i.as_bool()) == Some(true) => {
+                  ("ready".to_string(), None)
+                }
+                Ok(_) => ("down".to_string(), Some("the node reads no pictures".to_string())),
+                Err(e) => ("down".to_string(), Some(e.to_string())),
+              },
+              Ok(r) => ("down".to_string(), Some(format!("the node answered {}", r.status()))),
               Err(e) => ("down".to_string(), Some(e.to_string())),
-            },
-            Ok(r) => ("down".to_string(), Some(format!("the node answered {}", r.status()))),
-            Err(e) => ("down".to_string(), Some(e.to_string())),
+            }
           }
         }
         Rung::OpenRouter {
@@ -471,6 +577,9 @@ pub async fn modes(settings: &Settings) -> Vec<ModeInfo> {
         },
         Rung::Caller => ("ready".to_string(), None),
       };
+      if matches!(rung, Rung::Local { .. }) {
+        local += 1;
+      }
       rungs.push(ChainRung {
         name: rung.name().into(),
         node: rung.node(),

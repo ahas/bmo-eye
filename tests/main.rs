@@ -5,5 +5,6 @@ mod api;
 mod ground;
 mod media;
 mod openapi;
+mod pool;
 mod road;
 mod token;

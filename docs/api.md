@@ -212,16 +212,19 @@ a media type outside the set in 「What each mode reads」 is 422 `unsupported-s
 | `language` | a BCP 47 language tag the document is expected in | `ko` |
 | `tables` | `true` or `false`, whether a table is answered as markdown | `true` |
 
-`GET /modes` answers the three modes as they stand: for each, its `mode`, the `chain` it asks in order,
+`GET /modes` answers the three modes as they stand: for each, its `mode`, the `chain` it asks,
 and for each backend of that chain its `name`, `node` where it has one, `model`, `state` (`ready`, `busy`,
-`down`, `unconfigured`) and `reason`. The `local` backend stands once per node the settings name, so the chain
-shown is the order the look will ask them in. A tool host reads it to say whether vision is available at all; an agent reads it to know
+`down`, `unconfigured`) and `reason`. The `local` backend stands once per node the settings name, and a node
+reading a look now stands `busy`; the look is sent to an idle node, not necessarily the first listed
+(`docs/modes.md`). A tool host reads it to say whether vision is available at all; an agent reads it to know
 which transport a look will take.
 
 ## The chain report
 
-A mode's chain is asked in order and the first backend that answers answers the look. The look's `chain`
-is every backend that stood before the answer, in the order they were asked:
+A mode's chain is asked and the first backend that answers answers the look. The local nodes are asked through
+a pool: the look is sent to an idle node, and a node that fails is recorded and the next idle node asked
+(`docs/modes.md`). The hosted backends are asked in order. The look's `chain` is every backend that stood
+before the answer, in the order they were asked:
 
 | Field | Holds |
 |---|---|
