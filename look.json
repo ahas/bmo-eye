@@ -62,8 +62,9 @@
       "additionalProperties": false,
       "required": ["text", "format"],
       "properties": {
-        "text": { "type": "string", "description": "The answer, whole, in the language the question was asked in." },
-        "format": { "type": "string", "enum": ["text", "markdown", "json"] }
+        "text": { "type": "string", "description": "The answer, in the language the question was asked in." },
+        "format": { "type": "string", "enum": ["text", "markdown", "json"] },
+        "truncated": { "type": "boolean", "description": "Whether the backend ended its answer at its token cap, so the text is the part it wrote." }
       }
     },
     "speech": {
@@ -93,7 +94,11 @@
         "type": "object",
         "additionalProperties": false,
         "required": ["page", "text"],
-        "properties": { "page": { "type": "integer" }, "text": { "type": "string" } }
+        "properties": {
+          "page": { "type": "integer" },
+          "text": { "type": "string" },
+          "truncated": { "type": "boolean", "description": "Whether this page's answer reached the backend's token cap, so the text is the part it wrote." }
+        }
       }
     },
     "usage": {

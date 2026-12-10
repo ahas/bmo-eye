@@ -33,6 +33,8 @@ pub enum Rung {
 #[derive(Debug, Clone)]
 pub struct Reply {
   pub text: String,
+  /// Why the answer was cut at the token cap, where it was, so the text is the part it wrote.
+  pub cut: Option<String>,
   pub prompt_tokens: Option<i64>,
   pub output_tokens: Option<i64>,
   pub first_token_ms: Option<i64>,
@@ -188,7 +190,7 @@ impl Chain {
             let node = rung.node();
             let model = rung.model();
             let index = guard.index();
-            let replied = answer(settings, &rung, mode, material)
+            let replied = answer(settings, &rung, mode, options, material)
               .await
               .and_then(|reply| shaped(reply, &options.format));
             drop(guard);
@@ -199,7 +201,7 @@ impl Chain {
                   node: node.clone(),
                   model: model.clone(),
                   state: "answered".into(),
-                  reason: None,
+                  reason: reply.cut.clone(),
                   ms: started.elapsed().as_millis() as i64,
                 });
                 return answered(
@@ -262,12 +264,13 @@ impl Chain {
             ..Outcome::default()
           };
         }
-        _ => match answer(settings, rung, mode, material)
+        _ => match answer(settings, rung, mode, options, material)
           .await
           .and_then(|reply| shaped(reply, &options.format))
         {
           Ok(reply) => {
             entry.state = "answered".into();
+            entry.reason = reply.cut.clone();
             entry.ms = started.elapsed().as_millis() as i64;
             chain.push(entry);
             return answered(
@@ -327,6 +330,7 @@ fn answered(
     answer: Some(Answer {
       text: reply.text,
       format,
+      truncated: reply.cut.is_some(),
     }),
     speech: material.speech.clone(),
     frames: material.frames.clone(),
@@ -415,11 +419,12 @@ fn json_document(text: &str) -> Result<String, String> {
   Err("the answer holds no JSON document".into())
 }
 
-fn max_tokens(mode: Mode) -> i64 {
+/// The longest answer a backend may write for a look. A `read` look bounds it per look, 4096 where it asks
+/// for none, so a dense page's transcription reaches its end; `see` and `watch` answer in 600.
+fn max_tokens(mode: Mode, options: &Options) -> i64 {
   match mode {
-    Mode::See => 600,
-    Mode::Read => 1600,
-    Mode::Watch => 600,
+    Mode::See | Mode::Watch => 600,
+    Mode::Read => options.max_tokens,
   }
 }
 
@@ -427,6 +432,7 @@ async fn answer(
   _settings: &Settings,
   rung: &Rung,
   mode: Mode,
+  options: &Options,
   material: &Material,
 ) -> Result<Reply, String> {
   // Each backend turns its thinking off through its own field; a model left thinking spends the token cap on
@@ -459,7 +465,7 @@ async fn answer(
   let key = std::fs::read_to_string(expand(key_file))
     .map_err(|e| format!("{}: {e}", expand(key_file).display()))?;
   let key = key.trim().to_string();
-  let cap = max_tokens(mode);
+  let cap = max_tokens(mode, options);
   let mut body = serde_json::json!({
     "model": model,
     "max_tokens": cap,
@@ -484,7 +490,7 @@ async fn answer(
   }
   let value: serde_json::Value =
     serde_json::from_str(&text).map_err(|e| format!("the answer did not read: {e}"))?;
-  let content = whole_answer(&value, cap)?;
+  let (content, cut) = whole_answer(&value, cap)?;
   let timings = value.get("timings");
   let prompt_tokens = timings
     .and_then(|t| t.get("prompt_n"))
@@ -497,6 +503,7 @@ async fn answer(
   let first = timings.and_then(|t| t.get("prompt_ms")).and_then(|v| v.as_f64()).map(|v| v as i64);
   Ok(Reply {
     text: content,
+    cut,
     prompt_tokens,
     output_tokens,
     first_token_ms: first,
@@ -504,24 +511,30 @@ async fn answer(
   })
 }
 
-/// The text of an answer that ended on its own, or why it is no answer: one cut at the token cap, ended for
-/// any other reason, or holding no words.
-fn whole_answer(value: &serde_json::Value, cap: i64) -> Result<String, String> {
+/// The text of an answer and, where it was cut at the token cap, why. An answer the engine ended for another
+/// reason, or one holding no words, is no answer at all.
+fn whole_answer(value: &serde_json::Value, cap: i64) -> Result<(String, Option<String>), String> {
   let choice = value.get("choices").and_then(|c| c.get(0));
-  match choice.and_then(|c| c.get("finish_reason")).and_then(|f| f.as_str()) {
-    None | Some("stop") => {}
-    Some("length") => return Err(format!("the answer was cut at the {cap}-token cap")),
-    Some(other) => return Err(format!("the engine ended its answer on {other}")),
-  }
+  let finish = choice.and_then(|c| c.get("finish_reason")).and_then(|f| f.as_str());
   let content = choice
     .and_then(|c| c.get("message"))
     .and_then(|m| m.get("content"))
     .and_then(|c| c.as_str())
     .unwrap_or_default();
+  let cut = match finish {
+    None | Some("stop") => None,
+    Some("length") => {
+      if content.trim().is_empty() {
+        return Err(format!("the answer was cut at the {cap}-token cap"));
+      }
+      Some(format!("the answer was cut at the {cap}-token cap; the text it wrote is kept"))
+    }
+    Some(other) => return Err(format!("the engine ended its answer on {other}")),
+  };
   if content.trim().is_empty() {
     return Err("the engine answered no words".into());
   }
-  Ok(content.to_string())
+  Ok((content.to_string(), cut))
 }
 
 /// The chains as `GET /modes` shows them: what each rung is and whether it stands now. A local node that

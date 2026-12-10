@@ -121,10 +121,18 @@ pub struct Options {
   pub pages: Option<Vec<i64>>,
   pub language: String,
   pub tables: bool,
+  /// The longest answer a `read` look's backend may write, in tokens (`docs/api.md`, 「Modes」).
+  #[serde(default = "default_max_tokens")]
+  pub max_tokens: i64,
   /// Whether the caller's own model takes the sources where no backend of the server answers: a caller with
   /// no model of its own leaves it false, and its look fails rather than ends handed off.
   #[serde(default)]
   pub hand_off: bool,
+}
+
+/// The longest answer a `read` look writes where it asks for none: enough for a dense page's table or list.
+fn default_max_tokens() -> i64 {
+  4096
 }
 
 impl Default for Options {
@@ -140,6 +148,7 @@ impl Default for Options {
       pages: None,
       language: "ko".into(),
       tables: true,
+      max_tokens: default_max_tokens(),
       hand_off: false,
     }
   }
@@ -171,12 +180,15 @@ pub struct ChainEntry {
   pub ms: i64,
 }
 
-/// The answer, whole.
+/// The answer, whole or cut at the backend's token cap.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Answer {
   pub text: String,
   pub format: String,
+  /// Whether the backend ended its answer at its token cap, so `text` is the part it wrote.
+  #[serde(default)]
+  pub truncated: bool,
 }
 
 /// What was said in a video, as the speech model read it.
@@ -205,6 +217,9 @@ pub struct Frames {
 pub struct Page {
   pub page: i64,
   pub text: String,
+  /// Whether the page's answer reached the backend's token cap, so `text` is the part it wrote.
+  #[serde(default)]
+  pub truncated: bool,
 }
 
 /// What the answer cost.
@@ -276,6 +291,7 @@ pub struct NewOptions {
   pub pages: Option<Vec<i64>>,
   pub language: Option<String>,
   pub tables: Option<bool>,
+  pub max_tokens: Option<i64>,
   pub hand_off: Option<bool>,
 }
 
@@ -313,6 +329,9 @@ impl NewOptions {
     }
     if let Some(on) = self.tables {
       run.tables = on
+    }
+    if let Some(tokens) = self.max_tokens {
+      run.max_tokens = tokens
     }
     if let Some(on) = self.hand_off {
       run.hand_off = on
@@ -391,6 +410,14 @@ impl NewOptions {
     }
     if self.tables.is_some() && mode != Mode::Read {
       return Some(format!("{word} takes no tables option"));
+    }
+    if let Some(cap) = &self.max_tokens {
+      if mode != Mode::Read {
+        return Some(format!("{word} takes no maxTokens option"));
+      }
+      if *cap < 1 || *cap > 8192 {
+        return Some("maxTokens is 1 to 8192".into());
+      }
     }
     None
   }
@@ -610,5 +637,12 @@ mod tests {
   fn an_upload_source_is_written_by_its_documented_name() {
     let written = serde_json::to_value(SourceRef::Upload { upload_id: 7 }).unwrap();
     assert_eq!(written, serde_json::json!({"kind": "upload", "uploadId": 7}));
+  }
+
+  #[test]
+  fn an_options_record_from_before_the_read_cap_reads_with_the_default() {
+    let stored = r#"{"format":"text","detail":"high","fps":1.0,"maxFrames":12,"startS":0.0,"speech":true,"language":"ko","tables":true,"handOff":false}"#;
+    let options: Options = serde_json::from_str(stored).unwrap();
+    assert_eq!(options.max_tokens, default_max_tokens());
   }
 }

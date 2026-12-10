@@ -17,6 +17,9 @@ bmo use eye/read --arg path=/home/…/scan.png
   language the question was written in.
 - **A PDF is read page by page.** `pages` narrows it (`1,3,5`), and the answer's `pages` carries one entry
   per page read.
+- **One page's answer has room for a dense table or list.** It writes up to 4096 tokens where `maxTokens`
+  is left out, and `maxTokens` bounds it to 8192 at most. A page that still reaches its cap is not dropped:
+  the text it wrote comes back, and the answer, or that page's entry in `pages`, carries `truncated: true`.
 - **When no backend can answer:** the document is handed to you: the answer gives the question and the
   file's path, with a page image itself where it is small enough to send, and why every backend failed. Open
   the file yourself and read it. Called from a shell, the call answers an error with every backend's reason

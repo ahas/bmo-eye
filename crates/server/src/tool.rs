@@ -138,6 +138,7 @@ fn asked_options(mode: Mode, args: &Value, session: &Value) -> NewOptions {
       pages: args["pages"]
         .as_str()
         .map(|p| p.split(',').filter_map(|w| w.trim().parse::<i64>().ok()).collect()),
+      max_tokens: args["maxTokens"].as_i64(),
       hand_off,
       ..NewOptions::default()
     },

@@ -14,13 +14,18 @@
     },
     "schemas": {
       "Answer": {
-        "description": "The answer, whole.",
+        "description": "The answer, whole or cut at the backend's token cap.",
         "properties": {
           "format": {
             "type": "string"
           },
           "text": {
             "type": "string"
+          },
+          "truncated": {
+            "default": false,
+            "description": "Whether the backend ended its answer at its token cap, so `text` is the part it wrote.",
+            "type": "boolean"
           }
         },
         "required": [
@@ -387,6 +392,7 @@
               "handOff": null,
               "language": null,
               "maxFrames": null,
+              "maxTokens": null,
               "pages": null,
               "speech": null,
               "startS": null,
@@ -453,6 +459,13 @@
             ]
           },
           "maxFrames": {
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "maxTokens": {
             "format": "int64",
             "type": [
               "integer",
@@ -526,6 +539,12 @@
             "format": "int64",
             "type": "integer"
           },
+          "maxTokens": {
+            "default": 4096,
+            "description": "The longest answer a `read` look's backend may write, in tokens (`docs/api.md`, 「Modes」).",
+            "format": "int64",
+            "type": "integer"
+          },
           "pages": {
             "items": {
               "format": "int64",
@@ -567,6 +586,11 @@
           },
           "text": {
             "type": "string"
+          },
+          "truncated": {
+            "default": false,
+            "description": "Whether the page's answer reached the backend's token cap, so `text` is the part it wrote.",
+            "type": "boolean"
           }
         },
         "required": [

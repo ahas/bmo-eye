@@ -226,6 +226,27 @@ async fn see(service: &Service, options: NewOptions) -> Look {
     .unwrap()
 }
 
+/// One `read` look at one picture, with the options given, held until it ends.
+async fn read(service: &Service, options: NewOptions) -> Look {
+  let client = EyeClient::new(&service.base).with_token(&service.token);
+  let upload = client.upload(png(), "image/png").await.unwrap();
+  client
+    .create(
+      &NewLook {
+        mode: Mode::Read,
+        question: "what is written?".into(),
+        sources: vec![SourceRef::Upload {
+          upload_id: upload.id,
+        }],
+        options,
+        labels: Default::default(),
+      },
+      30_000,
+    )
+    .await
+    .unwrap()
+}
+
 fn json_format() -> NewOptions {
   NewOptions {
     format: Some("json".into()),
@@ -515,6 +536,10 @@ async fn a_mode_refuses_an_option_it_does_not_take() {
   refused(take_in(&base, &token, body).await, 400, "bad-request", "colour").await;
   let body = r#"{"mode": "read", "question": "what is written?", "sources": [{"kind": "path", "path": "/p"}], "options": {"speech": false}}"#;
   refused(take_in(&base, &token, body).await, 400, "bad-request", "speech").await;
+  let body = r#"{"mode": "see", "question": "what is shown?", "sources": [{"kind": "upload", "uploadId": 1}], "options": {"maxTokens": 4096}}"#;
+  refused(take_in(&base, &token, body).await, 400, "bad-request", "maxTokens").await;
+  let body = r#"{"mode": "watch", "question": "what is seen?", "sources": [{"kind": "path", "path": "/v"}], "options": {"maxTokens": 4096}}"#;
+  refused(take_in(&base, &token, body).await, 400, "bad-request", "maxTokens").await;
   let _ = std::fs::remove_dir_all(dir);
 }
 
@@ -533,6 +558,10 @@ async fn an_option_out_of_its_shape_answers_bad_request() {
   refused(take_in(&base, &token, body).await, 400, "bad-request", "pages").await;
   let body = r#"{"mode": "read", "question": "what is written?", "sources": [{"kind": "path", "path": "/p"}], "options": {"language": "not a tag"}}"#;
   refused(take_in(&base, &token, body).await, 400, "bad-request", "BCP").await;
+  let body = r#"{"mode": "read", "question": "what is written?", "sources": [{"kind": "path", "path": "/p"}], "options": {"maxTokens": 0}}"#;
+  refused(take_in(&base, &token, body).await, 400, "bad-request", "maxTokens").await;
+  let body = r#"{"mode": "read", "question": "what is written?", "sources": [{"kind": "path", "path": "/p"}], "options": {"maxTokens": 8193}}"#;
+  refused(take_in(&base, &token, body).await, 400, "bad-request", "maxTokens").await;
   let _ = std::fs::remove_dir_all(dir);
 }
 
@@ -553,6 +582,7 @@ async fn a_look_asking_some_options_runs_with_their_defaults() {
   assert_eq!(look.options.fps, 1.0);
   assert_eq!(look.options.max_frames, 12);
   assert_eq!(look.options.language, "ko");
+  assert_eq!(look.options.max_tokens, 4096, "a read's answer has room for a dense page by default");
   assert!(look.options.speech && look.options.tables && !look.options.hand_off);
   let _ = std::fs::remove_dir_all(service.dir);
 }
@@ -693,7 +723,7 @@ async fn a_store_that_cannot_be_read_refuses_a_look_with_the_wait() {
 }
 
 #[tokio::test]
-async fn an_answer_cut_at_its_token_cap_fails_its_rung_and_the_next_answers() {
+async fn an_answer_cut_before_its_json_document_fails_its_rung_and_the_next_answers() {
   let service = service_with(
     vec![
       ("first", chat("```json\n", "length")),
@@ -705,11 +735,150 @@ async fn an_answer_cut_at_its_token_cap_fails_its_rung_and_the_next_answers() {
   let look = see(&service, json_format()).await;
   assert_eq!(look.state, "done", "{:?}", look.error);
   assert_eq!(look.chain[0].state, "failed");
-  assert_eq!(look.chain[0].reason.as_deref(), Some("the answer was cut at the 600-token cap"));
+  assert_eq!(look.chain[0].reason.as_deref(), Some("the answer holds no JSON document"));
   assert_eq!(look.backend.as_ref().unwrap().node.as_deref(), Some("second"));
   let answer = look.answer.unwrap();
   assert_eq!(answer.text, "{\"people\": []}");
   assert_eq!(answer.format, "json");
+  assert!(!answer.truncated);
+  let _ = std::fs::remove_dir_all(service.dir);
+}
+
+#[tokio::test]
+async fn an_answer_cut_with_words_is_kept_and_marked_at_its_cap() {
+  let service = service_with(vec![("first", chat("half a receipt", "length"))], None).await;
+  let look = see(&service, NewOptions::default()).await;
+  assert_eq!(look.state, "done", "{:?}", look.error);
+  let answer = look.answer.unwrap();
+  assert_eq!(answer.text, "half a receipt");
+  assert!(answer.truncated);
+  assert_eq!(look.chain[0].state, "answered", "the cut answer ends the chain at its own rung");
+  assert_eq!(
+    look.chain[0].reason.as_deref(),
+    Some("the answer was cut at the 600-token cap; the text it wrote is kept")
+  );
+  assert_eq!(look.backend.as_ref().unwrap().node.as_deref(), Some("first"));
+  let _ = std::fs::remove_dir_all(service.dir);
+}
+
+#[tokio::test]
+async fn a_json_answer_cut_where_it_still_reads_is_kept() {
+  let service = service_with(vec![("first", chat("[{\"people\": []}]", "length"))], None).await;
+  let look = see(&service, json_format()).await;
+  assert_eq!(look.state, "done", "{:?}", look.error);
+  let answer = look.answer.unwrap();
+  assert_eq!(answer.text, "[{\"people\": []}]");
+  assert!(answer.truncated);
+  assert_eq!(look.chain[0].state, "answered");
+  let _ = std::fs::remove_dir_all(service.dir);
+}
+
+#[tokio::test]
+async fn an_answer_cut_with_no_words_fails_its_rung() {
+  let service = service_with(vec![("first", chat("", "length"))], None).await;
+  let look = see(&service, NewOptions::default()).await;
+  assert_eq!(look.state, "failed");
+  assert_eq!(look.chain[0].state, "failed");
+  assert_eq!(look.chain[0].reason.as_deref(), Some("the answer was cut at the 600-token cap"));
+  assert!(look.answer.is_none());
+  let _ = std::fs::remove_dir_all(service.dir);
+}
+
+#[tokio::test]
+async fn a_read_look_asks_its_node_for_the_default_cap_or_the_one_it_was_given() {
+  for (options, expected) in [
+    (NewOptions::default(), 4096),
+    (
+      NewOptions {
+        max_tokens: Some(2000),
+        ..NewOptions::default()
+      },
+      2000,
+    ),
+  ] {
+    let (address, received) = stand_in(chat("the page's text", "stop")).await;
+    let service = service_on(vec![("stand-in".into(), address)], None, None, None).await;
+    let look = read(&service, options).await;
+    assert_eq!(look.state, "done", "{:?}", look.error);
+    assert_eq!(look.options.max_tokens, expected);
+    let asked = received.lock().unwrap();
+    assert_eq!(asked[0]["max_tokens"], serde_json::json!(expected));
+    let _ = std::fs::remove_dir_all(service.dir);
+  }
+}
+
+#[tokio::test]
+async fn a_read_answer_cut_at_its_cap_is_kept_as_the_answer() {
+  let (address, received) = stand_in(chat("a page of table rows", "length")).await;
+  let service = service_on(vec![("stand-in".into(), address)], None, None, None).await;
+  let look = read(&service, NewOptions::default()).await;
+  assert_eq!(look.state, "done", "{:?}", look.error);
+  let answer = look.answer.unwrap();
+  assert_eq!(answer.text, "a page of table rows");
+  assert!(answer.truncated);
+  assert_eq!(
+    look.chain[0].reason.as_deref(),
+    Some("the answer was cut at the 4096-token cap; the text it wrote is kept")
+  );
+  assert_eq!(received.lock().unwrap()[0]["max_tokens"], serde_json::json!(4096));
+  let _ = std::fs::remove_dir_all(service.dir);
+}
+
+#[tokio::test]
+async fn a_multi_page_read_keeps_a_page_cut_at_its_cap() {
+  // The first page is cut at its cap with words written; the second answers whole.
+  let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+  let kept = calls.clone();
+  let reply: Reply = Arc::new(move |_| {
+    if kept.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 {
+      serde_json::json!({
+        "choices": [{"message": {"content": "page one, cut"}, "finish_reason": "length"}],
+        "timings": {"predicted_n": 2000},
+      })
+    } else {
+      serde_json::json!({
+        "choices": [{"message": {"content": "page two"}, "finish_reason": "stop"}],
+        "timings": {"predicted_n": 4},
+      })
+    }
+  });
+  let (address, _) = stand_in(reply).await;
+  let service = service_on(vec![("stand-in".into(), address)], None, None, None).await;
+  let client = EyeClient::new(&service.base).with_token(&service.token);
+  let first = client.upload(png(), "image/png").await.unwrap();
+  let second = client.upload(png(), "image/png").await.unwrap();
+  let look = client
+    .create(
+      &NewLook {
+        mode: Mode::Read,
+        question: "what is written?".into(),
+        sources: vec![
+          SourceRef::Upload {
+            upload_id: first.id,
+          },
+          SourceRef::Upload {
+            upload_id: second.id,
+          },
+        ],
+        options: NewOptions {
+          max_tokens: Some(2000),
+          ..NewOptions::default()
+        },
+        labels: Default::default(),
+      },
+      30_000,
+    )
+    .await
+    .unwrap();
+  assert_eq!(look.state, "done", "{:?}", look.error);
+  let pages = look.pages.unwrap();
+  assert_eq!(pages.len(), 2);
+  assert_eq!(pages[0].page, 1);
+  assert_eq!(pages[0].text, "page one, cut");
+  assert!(pages[0].truncated, "a cut page keeps the text it wrote");
+  assert_eq!(pages[1].page, 2);
+  assert_eq!(pages[1].text, "page two");
+  assert!(!pages[1].truncated);
   let _ = std::fs::remove_dir_all(service.dir);
 }
 

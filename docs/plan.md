@@ -38,7 +38,7 @@ answer is the look as `eye/see`, `eye/read` and `eye/watch` carry it.
 | Entry | Takes | Answers |
 |---|---|---|
 | `eye/see` | `path`, `question` | the look: the answer's text, the backend that answered and what it cost |
-| `eye/read` | `path`, `question`, `pages` | the look: the transcription page by page |
+| `eye/read` | `path`, `question`, `pages`, `maxTokens` | the look: the transcription page by page |
 | `eye/watch` | `path`, `question`, `fps`, `maxFrames`, `speech` | the look: the answer, its frames and its speech |
 
 Each entry names its source where the call is made, and a source of this machine is judged there against the
@@ -117,9 +117,10 @@ it — the account's own ground, and a step whose ground cannot be read is refus
 caller asks」 states.
 
 `--json` prints the member or the page exactly as the API answers it; `--format`, `--fps`, `--max-frames`,
-`--pages` and `--language` carry the mode's options. A verb waits for its look to end and prints it then;
-`--wait 0` prints the look as it stands at once instead. A look that ended `failed` exits non-zero with the
-reason.
+`--pages`, `--language` and `--max-tokens` carry the mode's options. `--max-tokens` is `read`'s alone, and
+bounds one page's answer: 4096 where it is left out, 8192 at most. A verb waits for its look to end and
+prints it then; `--wait 0` prints the look as it stands at once instead. A look that ended `failed` exits
+non-zero with the reason.
 
 ## What this build must not cost
 

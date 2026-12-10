@@ -717,6 +717,7 @@ async fn prepare_and_answer(app: &Arc<App>, look: &Look, mode: Mode) -> Outcome 
         Some(a) => collected.push(Page {
           page: i as i64 + 1,
           text: a.text.clone(),
+          truncated: a.truncated,
         }),
         None => {
           if first.is_none() {

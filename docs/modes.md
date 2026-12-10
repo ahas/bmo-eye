@@ -26,8 +26,10 @@ settings name and the hosted backends, and the vision unit itself holds no weigh
   nodes after it the Coder pack.
 - **A picture is 300 tokens and seconds of the node's CPU.** That is what bounds a look: a few images in a
   `see` or `read`, a handful of frames in a `watch`.
-- **An answer cut before its end is no answer.** A backend that stops at its token cap, or answers no words,
-  or under `format: json` answers no JSON document, has failed its rung, and the next is asked.
+- **An answer cut at its token cap is kept where it wrote words.** The text written is the answer, marked
+  `truncated`, and its rung is `answered` with the cap as its reason; under `format: json` only a cut answer
+  that still reads as a JSON document is kept. A backend that writes no words at all, or that ends for any
+  other reason, has failed its rung, and the next is asked.
 - **The caller's own model is the last rung,** and only when the look's `handOff` says it takes the input
   natively. That rung does not answer: it hands the source to the caller, which looks itself. A look that
   does not ask for it ends `failed` with every rung's reason where nothing else answered.
@@ -83,6 +85,11 @@ page shows.
 back as a markdown table. `pages` carries one entry per page read. The transcription's accuracy is the
 node's: a clean Korean scan was read with one wrong word in thirteen lines, and a table of five rows
 exactly, on the general pack's node.
+
+**The answer's room.** A page's transcription is answered in up to 4096 tokens, enough for a dense page of a
+table or a list; `maxTokens` bounds it per look to 8192 at most. Where a page still reaches the cap, the text
+it wrote is kept, marked `truncated` on the answer or on that page's `pages` entry, so the page is not lost
+to the look.
 
 **A hard page is the mode's limit.** 300 tokens is the whole picture's budget, so a dense page, a folded
 page, handwriting or a phone photo of a page is read worse than the clean scans measured here. The mode

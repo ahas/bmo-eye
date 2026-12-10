@@ -34,7 +34,10 @@ Two settings are not optional:
   ignores it, and is asked with its own `reasoning` setting turned off instead (`docs/api.md`, 「The chain
   report」).
 - **`max_tokens` is set:** the answer's length is the caller's to bound, and a document's transcription
-  needs the room.
+  needs the room. A `read` look writes 4096 tokens by default, 8192 at most through `maxTokens`; `see` and
+  `watch` write 600. A node's `/health` reports its own `max_context`, and the nodes here answer 524,288, so
+  a page's cap and its 300-token picture sit well inside it. A node that reaches its cap with words written
+  still answers: the text is kept and marked `truncated`, not failed.
 
 ## What a picture costs
 

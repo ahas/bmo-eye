@@ -126,10 +126,10 @@ than let reach every path.
 | `options` | The options the look ran with, defaults filled in |
 | `backend` | The backend that answered: `name`, `node`, `model`, or null |
 | `chain` | Every backend tried, in order (「The chain report」) |
-| `answer` | The answer, `{ "text", "format" }`, or null |
+| `answer` | The answer, `{ "text", "format", "truncated" }`, or null |
 | `speech` | For `watch`: the speech read from the audio, or null (「Speech」) |
 | `frames` | For `watch`: `{ "count", "fps", "tokensPerFrame" }`, what was taken from the video |
-| `pages` | For `read`: one entry per page read, `{ "page", "text" }` |
+| `pages` | For `read`: one entry per page read, `{ "page", "text", "truncated" }` |
 | `usage` | `{ "promptTokens", "outputTokens", "firstTokenMs", "totalMs" }` of the answering backend, each null where it does not apply |
 | `error` | Why the look failed or was stopped, or null |
 | `labels` | The caller's map |
@@ -137,13 +137,18 @@ than let reach every path.
 
 `answer.text` is the answer in the language the question was asked in. `answer.format` is `text`,
 `markdown` or `json`, as the mode's options asked; `json` is a JSON document in the answer's text.
+`answer.truncated` is true where the backend ended its answer at its token cap, so the text is the part it
+wrote; a page's own `truncated` says the same of that page.
 
 - **A `json` answer is a JSON document and nothing else.** The backend's answer is read as JSON, either
   whole or as the first fenced code block of it that reads, and the document alone is kept as
   `answer.text`; an object and an array are both documents. An answer that holds no document that reads
   is a `failed` rung, and the next backend is asked.
-- **An answer is whole or it is no answer.** A backend that ends its answer for any reason but its own end,
-  the token cap above all, has failed its rung, whatever format was asked.
+- **A cut answer is kept, and its rung is `answered`.** Where a backend ends its answer at its token cap
+  (`finish_reason` `length`) with words written, the text it wrote is the answer, `truncated` is true and
+  the rung's `reason` names the cap; the chain stops there rather than failing on to the next backend. An
+  answer cut with no words at all is a `failed` rung, and an answer the engine ended for any other reason
+  is one too. Under `json` the cut answer is kept only where it still reads as a JSON document.
 
 **States and the moves between them:**
 
@@ -197,7 +202,7 @@ a media type outside the set in 「What each mode reads」 is 422 `unsupported-s
 |---|---|---|---|
 | `see` | images: a photo, a screenshot, a chart, several at once | 1–16 | `format`, `detail` |
 | `watch` | video: a file, a video or video-page URL, YouTube included; scenes, on-screen text, speech | 1 | `format`, `fps`, `maxFrames`, `startS`, `endS`, `speech` |
-| `read` | documents: a scan, a PDF, a table image | 1–16 | `format`, `pages`, `language`, `tables` |
+| `read` | documents: a scan, a PDF, a table image | 1–16 | `format`, `pages`, `language`, `tables`, `maxTokens` |
 
 | Option | Takes | Where unset |
 |---|---|---|
@@ -211,6 +216,7 @@ a media type outside the set in 「What each mode reads」 is 422 `unsupported-s
 | `pages` | a list of page numbers, or null for all | all |
 | `language` | a BCP 47 language tag the document is expected in | `ko` |
 | `tables` | `true` or `false`, whether a table is answered as markdown | `true` |
+| `maxTokens` | 1–8192, the longest answer one page of a `read` look may write | `4096` |
 
 `GET /modes` answers the three modes as they stand: for each, its `mode`, the `chain` it asks,
 and for each backend of that chain its `name`, `node` where it has one, `model`, `state` (`ready`, `busy`,
@@ -232,7 +238,7 @@ before the answer, in the order they were asked:
 | `node` | The node the rung stood on, or null: the node's name from the settings for a `local` rung |
 | `model` | The model that backend would use, or null |
 | `state` | `answered`, `failed`, `skipped` or `handed-off` |
-| `reason` | Why it failed or was skipped, in English, or null |
+| `reason` | Why it failed or was skipped, or why an answer was cut at its cap, in English, or null |
 | `ms` | How long that backend was tried |
 
 - **`skipped`** is a backend the look's sources or options cannot reach — an image in a chain step that
@@ -240,12 +246,14 @@ before the answer, in the order they were asked:
   takes no such input. Its `reason` names the rule.
 - **`failed`** is a backend that was tried and did not answer: the node refused or dropped the
   connection or answered an error, the model refused the input, the hosted call failed, the answer had no
-  words, was cut before its end, or under `json` held no JSON document. A backend that is still reading is
-  waited for, however long it takes. `reason` is the failure as a sentence, and the next backend is asked.
+  words, was cut at its cap with no words written, or under `json` held no JSON document. A backend that is
+  still reading is waited for, however long it takes. `reason` is the failure as a sentence, and the next
+  backend is asked.
 - **Every backend is asked with its thinking off,** each in its own request field: a local engine through
   its chat template, OpenRouter through its reasoning setting. A model that thinks spends the answer's
   token cap on the thinking and is cut before it answers.
-- **`answered`** ends the chain; `backend` names that entry.
+- **`answered`** ends the chain; `backend` names that entry. Its `reason` is null, or names the token cap
+  where the answer it kept was cut there.
 - **`handed-off`** ends the chain with no answer of the server's: the last rung of a chain whose caller
   asked for the hand-off and takes the input natively. The look ends `done` with `answer` null and
   `backend.name` `caller`, and the agent reads the source itself (「Handing the input to the caller」).
@@ -317,3 +325,4 @@ is the backend's own when the backend hears audio (Gemini), and the speech node'
 | `waitMs` | 600,000 |
 | Frames in one `watch` look | 12 where none is asked, 1024 at most |
 | One look's pictures | 16, and each is about 300 tokens of the node's context |
+| One answer's tokens | `read`: `maxTokens`, 4096 where unset and 8192 at most; `see` and `watch`: 600 |

@@ -14,6 +14,13 @@
     "pages": {
       "type": "string",
       "description": "A PDF's pages to read, comma-separated, as in 1,3,5. Left out, every page."
+    },
+    "maxTokens": {
+      "type": "integer",
+      "description": "The longest answer one page may write, in tokens. Left out, 4096, enough for a dense page of a table or a list; the page keeps the text it wrote where it still reaches this cap, marked truncated.",
+      "default": 4096,
+      "minimum": 1,
+      "maximum": 8192
     }
   }
 }

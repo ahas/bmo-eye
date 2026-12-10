@@ -38,7 +38,7 @@ enum Step {
   /// An image, as `bmo see` hands it: the eye group's own first-class verb.
   See(Put),
   /// A document's text, as `bmo read` hands it.
-  Read(Put),
+  Read(ReadPut),
   /// A video, as `bmo watch` hands it.
   Watch(Watching),
   /// Runs the service.
@@ -63,7 +63,7 @@ enum Eye {
   /// Looks at images and answers a question about them.
   See(Put),
   /// Reads documents and answers their text.
-  Read(Put),
+  Read(ReadPut),
   /// Looks at a video and answers a question about it, with what was said in it.
   Watch(Watching),
   /// Lists the looks, newest first.
@@ -105,6 +105,16 @@ struct Put {
   json: bool,
   #[arg(long)]
   no_tables: bool,
+}
+
+/// A `read` verb's arguments: the image verb's own, with the longest transcription a page may run to.
+#[derive(clap::Args)]
+struct ReadPut {
+  #[command(flatten)]
+  put: Put,
+  /// The longest answer one page may write, in tokens: 1 to 8192 (default 4096).
+  #[arg(long)]
+  max_tokens: Option<i64>,
 }
 
 #[derive(clap::Args)]
@@ -229,8 +239,8 @@ async fn command(step: Eye) -> Result<(), String> {
   // step whose ground cannot be read is refused rather than let reach every path.
   let ground = Ground::of(None, &settings).await?;
   match step {
-    Eye::See(p) => put(&ground, client, Mode::See, p).await,
-    Eye::Read(p) => put(&ground, client, Mode::Read, p).await,
+    Eye::See(p) => put(&ground, client, Mode::See, p, None).await,
+    Eye::Read(r) => put(&ground, client, Mode::Read, r.put, r.max_tokens).await,
     Eye::Watch(w) => {
       let question = w.question.clone().unwrap_or_else(|| default_question(Mode::Watch).into());
       let look = NewLook {
@@ -303,7 +313,13 @@ async fn command(step: Eye) -> Result<(), String> {
   }
 }
 
-async fn put(ground: &Ground, client: EyeClient, mode: Mode, p: Put) -> Result<(), String> {
+async fn put(
+  ground: &Ground,
+  client: EyeClient,
+  mode: Mode,
+  p: Put,
+  max_tokens: Option<i64>,
+) -> Result<(), String> {
   let question = p.question.clone().unwrap_or_else(|| default_question(mode).into());
   let format = Some(p.format.clone());
   let pages = p
@@ -321,6 +337,7 @@ async fn put(ground: &Ground, client: EyeClient, mode: Mode, p: Put) -> Result<(
         pages,
         language: Some(p.language.clone()),
         tables: Some(!p.no_tables),
+        max_tokens,
         ..NewOptions::default()
       },
       Mode::See | Mode::Watch => NewOptions {
