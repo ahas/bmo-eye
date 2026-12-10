@@ -586,7 +586,13 @@ DEFAULT_PROBE_TOKENS = 256  # the room a turn of a page is tried out in: a wrong
 DEFAULT_TIMEOUT = 300      # a page is waited for however long its node reads
 
 AXIS_RATIO = 1.15          # how much spikier one projection profile must be to settle the page's axis
+BAND_MARGIN = 0.03         # how much more of the page's ink the top band must hold to settle which way up it is
 CENTROID_MARGIN = 0.045    # how far a text line's ink must sit off its middle to settle which way up it is
+CLEAR_MARGIN = 1.25        # how much better the other way up must read before the page is turned for it
+CLEAR_ROOM = 30            # and by how many points of a page's score, so a thin edge keeps the page as it came
+RAMBLE_TOKENS_PER_CHAR = 3.0  # past this many tokens a character an answer is the model writing without the page
+REPETITION_SHARE = 0.6     # past this share of repeated four-grams an answer is a loop, not a page
+NOT_A_PAGE = -1            # what a loop is worth against a page read the right way up
 MIN_LINES = 3              # fewer lines than this answer nothing about the way up
 SET_ASIDE_AFTER = 3        # calls a node may fail in a row before the run stops asking it
 
@@ -895,6 +901,20 @@ def line_centroid(ink) -> tuple[float | None, int]:
     return float(np.mean(centroids)), len(centroids)
 
 
+def band_balance(ink) -> tuple[float, float]:
+    """How much of the page's ink lies in its top band and in its bottom band.
+
+    A work plan carries its title in a dark bar across the top of the page and a light footer along the
+    bottom, so the two bands are far from equal on the way up: on the pages this was measured over, a
+    page standing right answers 0.59 of its ink in the top band against 0.01 in the bottom, and turned
+    the other way those two figures change places.
+    """
+    height = ink.shape[0]
+    edge = max(2, round(height * 0.08))
+    total = float(ink.sum()) or 1.0
+    return float(ink[:edge].sum()) / total, float(ink[-edge:].sum()) / total
+
+
 def detect_rotation(png: Path) -> dict:
     """Which way a page must be turned, from its own ink, and which turns are worth reading.
 
@@ -920,14 +940,29 @@ def detect_rotation(png: Path) -> dict:
     scored = []
     for angle in candidates:
         # np.rot90 turns counter-clockwise, so a page upright after a clockwise turn of `angle` is k turns back.
-        centroid, lines = line_centroid(np.rot90(ink, k=(-angle // 90) % 4))
-        scored.append((angle, centroid, lines))
-    best = min(scored, key=lambda item: item[1] if item[1] is not None else 1.0)
-    settled = best[1] is not None and best[2] >= MIN_LINES and best[1] <= 0.5 - CENTROID_MARGIN
+        turned = np.rot90(ink, k=(-angle // 90) % 4)
+        top, bottom = band_balance(turned)
+        centroid, lines = line_centroid(turned)
+        scored.append({"angle": angle, "band": round(top - bottom, 3), "top": round(top, 3),
+                       "bottom": round(bottom, 3), "centroid": centroid, "lines": lines})
+
+    # The dark title bar settles the way up where it stands out; where it does not, the lean of a text
+    # line's own ink may. Neither is trusted on a thin edge: the reading step decides those.
+    by_band = max(scored, key=lambda item: item["band"])
+    band_clear = by_band["band"] >= BAND_MARGIN and all(
+        item["angle"] == by_band["angle"] or item["band"] <= by_band["band"] - BAND_MARGIN for item in scored)
+    by_centroid = min(scored, key=lambda item: item["centroid"] if item["centroid"] is not None else 1.0)
+    centroid_clear = (by_centroid["centroid"] is not None and by_centroid["lines"] >= MIN_LINES
+                      and by_centroid["centroid"] <= 0.5 - CENTROID_MARGIN)
+
+    chosen = by_band if band_clear else (by_centroid if centroid_clear else None)
     report = {"ratio": ratio, "axis": axis,
-              "centroid": None if best[1] is None else round(best[1], 3), "lines": best[2]}
-    if settled:
-        return {"angle": best[0], "how": "ink", "candidates": [best[0]], **report}
+              "band": by_band["band"], "top": by_band["top"], "bottom": by_band["bottom"],
+              "centroid": None if by_centroid["centroid"] is None else round(by_centroid["centroid"], 3),
+              "lines": by_centroid["lines"]}
+    if chosen is not None:
+        return {"angle": chosen["angle"], "how": "ink-band" if band_clear else "ink-lean",
+                "candidates": [chosen["angle"]], **report}
     if not sideways:
         # The lines run across the page and the ink says nothing further: read it as it was drawn.
         return {"angle": 0, "how": "ink-kept", "candidates": [0], **report}
@@ -988,17 +1023,47 @@ def marker_counts(text: str) -> dict:
     return {name: text.count(mark) for name, mark in MARKERS.items()}
 
 
-def page_score(text: str) -> int:
-    """How much of a page an answer holds: the words it read, less the places it gave up on."""
+def repetition(text: str) -> float:
+    """How much of an answer's letter four-grams are repeats of one another.
+
+    A page's own words are almost all different from one another; a model reading a page it cannot see
+    settles into a loop and writes one phrase over and over. The upside-down page this was measured on
+    answered 4,916 characters of which all but two lines were one four-syllable phrase repeated: a
+    repetition of 0.99 against 0.06 for the same page read the right way up.
+    """
+    letters = WHITESPACE.sub("", text)
+    if len(letters) < 24:
+        return 0.0
+    grams = range(len(letters) - 3)
+    return 1.0 - len({letters[i:i + 4] for i in grams}) / len(grams)
+
+
+def rambles(text: str, output_tokens: int | None = None) -> bool:
+    """Whether an answer is the model writing without the page: a loop, or tokens spent on no words."""
+    if repetition(text) > REPETITION_SHARE:
+        return True
+    return bool(output_tokens) and len(text) * RAMBLE_TOKENS_PER_CHAR < output_tokens
+
+
+def page_score(text: str, output_tokens: int | None = None) -> int:
+    """How much of a page an answer holds: the words it read, less the places it gave up on.
+
+    An answer that is a loop rather than a page is worth nothing however long it is, or its very length
+    would win it the comparison against the page read the right way up.
+    """
+    if rambles(text, output_tokens):
+        return NOT_A_PAGE
     return 2 * len(HANGUL.findall(text)) + len(LETTER.findall(text)) - 20 * text.count(MARKERS["unreadable"])
 
 
-def reads_as_page(text: str) -> bool:
+def reads_as_page(text: str, output_tokens: int | None = None) -> bool:
     """Whether an answer holds a page's worth of words, rather than the nothing an upside-down page gets.
 
     An answer that says what the page holds — a drawing, a seal, a signature, a hand-written line — stands
     however short it is: a page of nothing but a stamp is read, not unread.
     """
+    if rambles(text, output_tokens):
+        return False
     for name in ("picture", "stamp", "signature", "handwriting"):
         if MARKERS[name] in text:
             return True
@@ -1111,31 +1176,57 @@ def read_page_as_picture(row: dict, page: dict, source: Path, work: Path, pool: 
             turned.add(angle)
         return found
 
+    def whole(angle: int) -> tuple[int, dict] | None:
+        """The page read whole at one turn, or kept as its short reading already answered it."""
+        short = short_read.get(angle)
+        if short is not None and short["finish"] == "stop" and reads_as_page(short["text"],
+                                                                              short["output_tokens"]):
+            return angle, short
+        return ask(angle, options.max_tokens, split=True)
+
     rotation = detect_rotation(png)
     how = rotation["how"]
-    if rotation["angle"] is None:
-        # The lines run up the page: which of the two turns stands it up is settled by a short reading of
-        # each, and only the turn that wins is read whole.
-        tried = [found for found in (ask(angle, options.probe_tokens, split=False)
-                                     for angle in rotation["candidates"]) if found is not None]
-        how = "read-both"
-        chosen = max(tried, key=lambda found: page_score(found[1]["text"])) if tried else None
+    short_read: dict[int, dict] = {}
+    if rotation["angle"] is None or rotation["angle"] % 360 != 0:
+        # A turn is on the table, so it has to prove itself: the page is read short each way it could
+        # stand, and turned only when the turn reads as the better page. The ink alone has turned an
+        # upright page upside down and its reading passed for a page.
+        # The page as it came is offered first, so a turn wins only by reading strictly better than it.
+        wanted = list(rotation["candidates"]) if rotation["angle"] is None else [rotation["angle"]]
+        offers = wanted if rotation["angle"] is None else [0] + wanted
+        chosen: int | None = None
+        best = NOT_A_PAGE
+        for offer in offers:
+            found = ask(offer, options.probe_tokens, split=False)
+            if found is None:
+                continue
+            short_read[offer] = found[1]
+            score = page_score(found[1]["text"], found[1]["output_tokens"])
+            if score > best:
+                chosen, best = offer, score
+
+        def standing_short(angle: int) -> int:
+            read = short_read[angle]
+            return page_score(read["text"], read["output_tokens"])
         if chosen is None:
             first = None
-        elif chosen[1]["finish"] == "stop" and reads_as_page(chosen[1]["text"]):
-            first = chosen  # the short reading already read the page whole
+        elif rotation["angle"] is None:
+            first, how = whole(chosen), "read-both"
+        elif standing_short(chosen) >= standing_short(0) * CLEAR_MARGIN + CLEAR_ROOM:
+            first, how = whole(chosen), rotation["how"] + "-confirmed"
         else:
-            first = ask(chosen[0], options.max_tokens, split=True)
+            # The turn the ink wanted read no better than the page as it came: it is left as it came.
+            first, how = whole(0), rotation["how"] + "-rejected"
     else:
-        first = ask(rotation["angle"], options.max_tokens, split=True)
-        if first is not None and not reads_as_page(first[1]["text"]):
-            # The page answered nothing the way its ink said: the other way up is tried before it is given up.
-            upside = (rotation["angle"] + 180) % 360
-            other = ask(upside, options.probe_tokens, split=False)
-            if other is not None and page_score(other[1]["text"]) > page_score(first[1]["text"]):
-                whole = ask(upside, options.max_tokens, split=True)
-                if whole is not None:
-                    first, how = whole, rotation["how"] + "+answer"
+        first = ask(0, options.max_tokens, split=True)
+        if first is not None and not reads_as_page(first[1]["text"], first[1]["output_tokens"]):
+            # The page answered nothing the way it came: the other way up is tried before it is given up.
+            other = ask(180, options.probe_tokens, split=False)
+            if other is not None and page_score(other[1]["text"], other[1]["output_tokens"]) >= \
+                    page_score(first[1]["text"], first[1]["output_tokens"]) * CLEAR_MARGIN + CLEAR_ROOM:
+                whole_turn = ask(180, options.max_tokens, split=True)
+                if whole_turn is not None:
+                    first, how = whole_turn, rotation["how"] + "+answer"
 
     record["turns_read"] = len(turned)
     if first is None:
@@ -1144,6 +1235,15 @@ def read_page_as_picture(row: dict, page: dict, source: Path, work: Path, pool: 
         return record
 
     angle, answer = first
+    if rambles(answer["text"], answer["output_tokens"]):
+        # Words the page does not hold are worse than the page left unread: they would be kept as its
+        # reading in the Markdown beside the document.
+        record["error"] = "the engine wrote past the page"
+        record["rotation"] = dict(rotation, angle=angle, how=how)
+        record["notes"].append(f"{angle} degrees: {len(answer['text'])} characters from "
+                               f"{answer['output_tokens']} tokens")
+        return record
+
     standing = dict(rotation)
     standing["angle"] = angle
     standing["how"] = how

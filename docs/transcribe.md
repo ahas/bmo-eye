@@ -64,19 +64,32 @@ the unit's own `read` gives it) with thinking off, at the address and under the 
 ### Which way up a page stands
 
 Poppler has already applied what the PDF declared, so what is left is the page a scanner laid down
-sideways or upside down without saying so. The run asks the page's own ink: the two projection profiles
-settle which way its lines run — text makes peaks across its lines and a flat profile along them — and
-where a text line's ink sits within its own height settles, when it settles, which way up it stands.
+sideways or upside down without saying so. The run asks the page's own ink three things. The two
+projection profiles settle which way its lines run — text makes peaks across its lines and a flat profile
+along them. How its ink lies between a top and a bottom band settles which way up it stands where the page
+has a dark title bar to tell by: a work plan standing right answered 0.58 of its ink in the top band and
+0.01 in the bottom, and turned the other way those two figures change places. Where the bar says nothing,
+where a text line's own ink sits within its height may.
 
-What the ink cannot settle is settled by reading. A page whose lines run across it and whose ink says
-nothing further is read as it was drawn, and turned a half turn only when it answers nothing: a page
-turned away on a guess is worse than a page left as it came. A page whose lines run up it must be turned,
-so each of the two turns is read and the answer that holds the more words is kept. A turn is tried out at
-`--probe-tokens` (256) before it is read whole, because a page shown the wrong way up rambles to its token
-cap, which is minutes of a node; a turn whose short reading already stands as a page is kept as the
-reading. Asking the node which way up a page stands was tried and dropped: asked which of two turns stood
-a sideways page up, ten times over the sample pages it answered 270 degrees, wrong on the five that needed
-90.
+What the ink cannot settle is settled by reading, and a page is never turned on the ink's word alone. A
+page whose lines run across it and whose ink says nothing further is read as it was drawn, and turned a
+half turn only when it answers nothing. Where the ink does propose a turn, the page is read short each way
+it could stand — the way it came first, so the turn wins only by reading strictly better — and turned only
+when it reads as the clearly better page (`CLEAR_MARGIN` and `CLEAR_ROOM` over a page's score); a thin edge
+leaves the page as it came and the record says so with `-rejected`.
+
+A turn is tried out at `--probe-tokens` (256) before it is read whole, because a page shown the wrong way
+up rambles to its token cap, which is minutes of a node; a turn whose short reading already stands as a
+page is kept as the reading. Asking the node which way up a page stands was tried and dropped: asked which
+of two turns stood a sideways page up, ten times over the sample pages it answered 270 degrees, wrong on
+the five that needed 90.
+
+**What a page's score counts is not how much it wrote.** A model shown a page it cannot read settles into
+a loop and repeats one phrase to its token cap, and that answers more of a page's measure than the page
+read rightly does: the same page standing right gave 369 characters of table, phone numbers and headings
+against 4,916 characters of "유락유라지" repeated, two lines of it. So an answer past `REPETITION_SHARE`
+repeated four-grams, or past three tokens a character, is worth nothing at all in the comparison and is
+recorded as a page the engine wrote past rather than read.
 
 ### What a page's answer carries
 
