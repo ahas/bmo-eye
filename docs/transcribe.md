@@ -87,9 +87,13 @@ the five that needed 90.
 **What a page's score counts is not how much it wrote.** A model shown a page it cannot read settles into
 a loop and repeats one phrase to its token cap, and that answers more of a page's measure than the page
 read rightly does: the same page standing right gave 369 characters of table, phone numbers and headings
-against 4,916 characters of "유락유라지" repeated, two lines of it. So an answer past `REPETITION_SHARE`
-repeated four-grams, or past three tokens a character, is worth nothing at all in the comparison and is
-recorded as a page the engine wrote past rather than read.
+against 4,916 characters of one four-syllable phrase over two lines. Pages read the right way up measure
+0.12 to 0.26 on the share of their four-grams that repeat; a loop measures past 0.99. So an answer past
+`REPETITION_SHARE` repeated four-grams, or past three tokens a character, is worth nothing at all in the
+comparison and is recorded as a page the engine wrote past rather than read.
+
+What is left unsettled is said, not hidden: a page the ink could not place and that answered something
+anyway keeps `ink-kept` in its record, and the run's summary counts how many pages were settled which way.
 
 ### What a page's answer carries
 
