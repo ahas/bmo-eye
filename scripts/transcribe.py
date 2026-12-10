@@ -1,17 +1,26 @@
 #!/usr/bin/env python3
-"""List and classify the documents a transcription run reads, and write the manifest and its summary.
+"""Read a folder of documents page by page: their text layers as they stand, their pictures through an engine.
 
 The `scan` command walks a folder and asks each document what it is -- page count, whether each page
 carries a text layer, its declared rotation, its geometry and the pictures inside it -- so the run
 knows which pages it can take as text and which it must read as pictures.
 
-It records counts and shapes only. No text a document holds is written to its manifest, its summary or
-its log, so a scan leaves nothing of what the documents say in the files it makes.
+The `read` command works through that manifest: a page with a text layer of its own is taken from the
+file as it stands, and a page that is a picture is drawn at a set resolution, turned upright and
+transcribed by a local engine node, with its handwriting, signatures, stamps, drawings and unreadable
+places marked in what it answers.
+
+The scan records counts and shapes only, so it leaves nothing of what the documents say in the files it
+makes. The read writes what a page says into its own page record under the run folder, and into no log:
+a run's log holds page numbers, methods, timings and counts, never a word of a document.
 """
 from __future__ import annotations
 
 import argparse
+import base64
+import collections
 import concurrent.futures
+import dataclasses
 import datetime
 import fnmatch
 import hashlib
@@ -20,8 +29,12 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 import threading
 import time
+import tomllib
+import urllib.error
+import urllib.request
 from pathlib import Path
 
 PDF = "pdf"
@@ -445,6 +458,7 @@ def duplicate_groups(rows: list[dict]) -> dict:
 
 
 def write_json(path: Path, value) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(path.suffix + ".tmp")
     tmp.write_text(json.dumps(value, ensure_ascii=False, indent=1), encoding="utf-8")
     os.replace(tmp, path)
@@ -559,6 +573,802 @@ def cmd_scan(args: argparse.Namespace) -> int:
     return 0
 
 
+# ------------------------------------------------------------------ page reading
+
+# The settings that name the engine nodes, the same file the service reads (docs/engines.md).
+DEFAULT_SETTINGS = "~/.local/share/bmo/data/eye/settings.toml"
+OPENROUTER_ADDRESS = "https://openrouter.ai/api/v1"
+
+DEFAULT_DPI = 300          # the band the plan measured: 200~300 dpi over a page
+DEFAULT_MAX_SIDE = 2400    # a node's picture reader keeps ~300 tokens of a picture, so nothing above this is seen
+DEFAULT_MAX_TOKENS = 4096  # the room a page's transcription is given, as the unit's own `read` gives it
+DEFAULT_PROBE_TOKENS = 256  # the room a turn of a page is tried out in: a wrong way up rambles to its cap
+DEFAULT_TIMEOUT = 300      # a page is waited for however long its node reads
+
+AXIS_RATIO = 1.15          # how much spikier one projection profile must be to settle the page's axis
+CENTROID_MARGIN = 0.045    # how far a text line's ink must sit off its middle to settle which way up it is
+MIN_LINES = 3              # fewer lines than this answer nothing about the way up
+SET_ASIDE_AFTER = 3        # calls a node may fail in a row before the run stops asking it
+
+# What a page's answer carries in place of what is not printed text. These stand in Korean because the
+# owner reads them in the Markdown file beside the document and this script stands outside any language
+# pack; the engine itself is asked in English, and only these labels and their reasons are Korean.
+MARKERS = {
+    "handwriting": "[손글씨]",
+    "signature": "[서명]",
+    "stamp": "[도장]",
+    "picture": "[그림]",
+    "unreadable": "[읽지 못함",
+    "uncertain": "⟨확인 필요",
+}
+
+TRANSCRIBE_PROMPT = """Transcribe this page of a Korean construction safety work plan exactly as it stands, as Markdown.
+- Keep the page's tables as Markdown tables, row by row, and keep headings, field labels and checkboxes where they sit.
+- Write what the page says in the language it is written in. Never translate, never reword, never complete a word the page leaves unclear.
+- Mark what is not printed text, on its own line where it stands:
+  [손글씨] for handwriting, then what the handwriting says
+  [서명] for a signature
+  [도장] for a stamp or seal
+  [그림] for a picture, drawing or diagram, with one line saying what it shows
+  [읽지 못함: reason] for anything you cannot read
+- Where a letter is unclear, keep the letter the page shows and put ⟨확인 필요: reason⟩ after it. Do not guess a word into being.
+- Print nothing that is not on the page: no preamble, no closing remark."""
+
+PART_NOTES = {
+    "top": "Only the top of the page is shown; transcribe what stands on it and stop.",
+    "bottom": "Only the bottom of the page is shown; transcribe what stands on it.",
+}
+
+HANGUL = re.compile(r"[가-힯]")
+LETTER = re.compile(r"[가-힯A-Za-z0-9]")
+MIN_PAGE_LETTERS = 24  # a page answering fewer letters than this answered nothing, in either way up
+
+
+class ReadError(Exception):
+    """A page the run cannot answer, with the reason a person can read."""
+
+
+@dataclasses.dataclass
+class Backend:
+    """One engine a page is shown to: a local node, or a hosted backend once it is allowed."""
+
+    kind: str
+    name: str
+    url: str
+    model: str
+    key_file: str
+    thinking_off: dict
+    _key: str | None = dataclasses.field(default=None, repr=False, compare=False)
+
+    def key(self) -> str:
+        if self._key is None:
+            path = Path(os.path.expanduser(self.key_file))
+            self._key = path.read_text(encoding="utf-8").strip()
+        return self._key
+
+
+def load_backends(settings_path: str, allow_hosted: bool, named: list[str]) -> tuple[list[Backend], list[str]]:
+    """The engines the settings name, in the order the run asks them, and what it skipped and why."""
+    notes: list[str] = []
+    path = Path(os.path.expanduser(settings_path))
+    if not path.is_file():
+        return [], [f"no settings at {path}"]
+    try:
+        raw = tomllib.loads(path.read_text(encoding="utf-8"))
+    except (tomllib.TOMLDecodeError, OSError) as exc:
+        return [], [f"settings {path}: {type(exc).__name__}: {exc}"]
+
+    backends: list[Backend] = []
+    for node in (raw.get("local") or {}).get("nodes") or []:
+        name = str(node.get("name") or node.get("address") or "")
+        if not node.get("address") or not node.get("model"):
+            notes.append(f"node {name or '?'} names no address or model")
+            continue
+        if named and name not in named:
+            continue
+        backends.append(Backend("local", name, f"http://{node['address']}/v1/chat/completions",
+                                str(node["model"]), str(node.get("key_file") or ""),
+                                {"chat_template_kwargs": {"enable_thinking": False}}))
+    if allow_hosted:
+        hosted = (raw.get("hosted") or {}).get("openrouter") or {}
+        if hosted.get("enabled"):
+            address = str(hosted.get("address") or OPENROUTER_ADDRESS).rstrip("/")
+            backends.append(Backend("hosted", "openrouter", f"{address}/chat/completions",
+                                    str(hosted.get("model") or ""), str(hosted.get("key_file") or ""),
+                                    {"reasoning": {"enabled": False}}))
+        else:
+            notes.append("the hosted backend is asked but the settings do not enable it")
+    if named:
+        missing = [name for name in named if name not in {b.name for b in backends}]
+        if missing:
+            notes.append("no settings node named: " + ", ".join(missing))
+    return backends, notes
+
+
+class BackendPool:
+    """The engines a run may ask, one page at a time on each; a node that keeps failing is set aside."""
+
+    def __init__(self, backends: list[Backend]):
+        self._backends = backends
+        self._idle = collections.deque(backends)
+        self._cond = threading.Condition()
+        self._failures = {backend.name: 0 for backend in backends}
+        self._setaside: dict[str, str] = {}
+        self._calls: collections.Counter = collections.Counter()
+        self._seconds: collections.Counter = collections.Counter()
+        self._tokens_out: collections.Counter = collections.Counter()
+
+    def size(self) -> int:
+        return len(self._backends)
+
+    def acquire(self, wait: int = 900) -> Backend | None:
+        """An engine no other thread holds, or None once none is left to ask or none came free in `wait`."""
+        deadline = time.time() + wait
+        with self._cond:
+            while True:
+                while self._idle:
+                    backend = self._idle.popleft()
+                    if backend.name not in self._setaside:
+                        return backend
+                if all(backend.name in self._setaside for backend in self._backends):
+                    return None
+                left = deadline - time.time()
+                if left <= 0:
+                    return None
+                self._cond.wait(min(5.0, left))
+
+    def release(self, backend: Backend, ok: bool, seconds: float = 0.0,
+                output_tokens: int = 0, reason: str | None = None) -> None:
+        with self._cond:
+            self._calls[backend.name] += 1
+            self._seconds[backend.name] += seconds
+            self._tokens_out[backend.name] += output_tokens
+            if ok:
+                self._failures[backend.name] = 0
+            else:
+                self._failures[backend.name] += 1
+                if self._failures[backend.name] >= SET_ASIDE_AFTER:
+                    self._setaside[backend.name] = (reason or "failed")[:200]
+            self._idle.append(backend)
+            self._cond.notify_all()
+
+    def report(self) -> dict:
+        with self._cond:
+            return {"calls": dict(self._calls), "seconds": {k: round(v, 1) for k, v in self._seconds.items()},
+                    "output_tokens": dict(self._tokens_out), "failures": dict(self._failures),
+                    "set_aside": dict(self._setaside)}
+
+
+def ask_backend(backend: Backend, pictures: list[Path], prompt: str, max_tokens: int,
+                timeout: int) -> dict:
+    """One picture read by one engine, as the unit's own `read` sends it (docs/engines.md)."""
+    content: list[dict] = [{"type": "text", "text": prompt}]
+    for path in pictures:
+        kind = "png" if path.suffix.lower() == ".png" else "jpeg"
+        data = base64.b64encode(path.read_bytes()).decode("ascii")
+        content.append({"type": "image_url", "image_url": {"url": f"data:image/{kind};base64,{data}"}})
+    body = {"model": backend.model, "messages": [{"role": "user", "content": content}],
+            "max_tokens": max_tokens, "temperature": 0, "stream": False}
+    body.update(backend.thinking_off)
+    request = urllib.request.Request(
+        backend.url, data=json.dumps(body).encode("utf-8"),
+        headers={"content-type": "application/json", "authorization": f"Bearer {backend.key()}"})
+    started = time.time()
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            payload = json.load(response)
+    except urllib.error.HTTPError as exc:
+        detail = exc.read().decode("utf-8", "replace")[:200] if exc.fp else str(exc)
+        raise ReadError(f"{backend.name} HTTP {exc.code}: {detail}") from exc
+    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        raise ReadError(f"{backend.name}: {type(exc).__name__}: {exc}") from exc
+    except json.JSONDecodeError as exc:
+        raise ReadError(f"{backend.name}: the answer did not read: {exc}") from exc
+
+    choice = (payload.get("choices") or [{}])[0]
+    message = choice.get("message") or {}
+    text = message.get("content") or ""
+    finish = choice.get("finish_reason")
+    timings = payload.get("timings") or {}
+    usage = payload.get("usage") or {}
+    prompt_tokens = timings.get("prompt_n", usage.get("prompt_tokens"))
+    output_tokens = timings.get("predicted_n", usage.get("completion_tokens"))
+    if not text.strip():
+        reason = message.get("reasoning_content")
+        raise ReadError(f"{backend.name} answered no words"
+                        + (f" (it thought {len(reason)} characters)" if reason else f" ({finish})"))
+    return {"text": text, "finish": finish, "seconds": round(time.time() - started, 1),
+            "prompt_tokens": prompt_tokens, "output_tokens": output_tokens}
+
+
+def ask_engine(pool: BackendPool, pictures: list[Path], prompt: str, max_tokens: int,
+               timeout: int) -> dict:
+    """One picture read by the first engine that answers it, trying the others as each fails."""
+    last: str | None = None
+    for _ in range(max(1, pool.size())):
+        backend = pool.acquire(timeout * 3)
+        if backend is None:
+            break
+        started = time.time()
+        answer: dict | None = None
+        reason: str | None = None
+        try:
+            answer = ask_backend(backend, pictures, prompt, max_tokens, timeout)
+        except ReadError as exc:
+            reason = str(exc)
+        except Exception as exc:  # a node that answers oddly must not hold its seat from the run
+            reason = f"{type(exc).__name__}: {exc}"
+        finally:
+            # The seat is given back whatever the call did with it, or the run waits on a node nobody holds.
+            pool.release(backend, ok=answer is not None, seconds=time.time() - started,
+                         output_tokens=(answer or {}).get("output_tokens") or 0, reason=reason)
+        if answer is None:
+            last = reason
+            continue
+        answer["backend"] = backend.name
+        answer["kind"] = backend.kind
+        answer["model"] = backend.model
+        return answer
+    raise ReadError(last or "no engine answered: every node the settings name is set aside or came free")
+
+
+# ------------------------------------------------------------- the way up a page stands
+
+def ink_array(path: Path, max_side: int = 900):
+    """The page's dark pixels as a grid, Otsu-cut and shrunk to what the shapes need."""
+    import numpy as np
+    from PIL import Image
+    with Image.open(path) as picture:
+        picture = picture.convert("L")
+        if max(picture.size) > max_side:
+            scale = max_side / max(picture.size)
+            picture = picture.resize((max(1, round(picture.width * scale)),
+                                      max(1, round(picture.height * scale))), Image.LANCZOS)
+        grid = np.asarray(picture, dtype=np.float32)
+    hist, _ = np.histogram(grid, bins=256, range=(0, 256))
+    hist = hist.astype(np.float64)
+    total = hist.sum()
+    index = np.arange(256, dtype=np.float64)
+    weight_back, sum_back = total, float((hist * index).sum())
+    weight_front = 0.0
+    sum_front = 0.0
+    best, cut = -1.0, 128
+    for step in range(256):
+        weight_front += hist[step]
+        if weight_front == 0:
+            continue
+        weight_back = total - weight_front
+        if weight_back == 0:
+            break
+        sum_front += hist[step] * step
+        between = weight_front * weight_back * (sum_front / weight_front - (sum_back - sum_front) / weight_back) ** 2
+        if between > best:
+            best, cut = between, step
+    return (grid < cut).astype(np.float32)
+
+
+def binned(profile, bins: int = 128):
+    """A projection profile gathered into a fixed number of bins, so two axes can be compared."""
+    import numpy as np
+    size = profile.size
+    if size == 0:
+        return profile
+    padded = np.pad(profile, (0, (-size) % bins))
+    return padded.reshape(bins, -1).sum(axis=1)
+
+
+def spikiness(profile) -> float:
+    """How far a projection profile stands from flat: a row of text makes peaks, an empty axis does not."""
+    import numpy as np
+    total = float(profile.sum())
+    if total <= 0:
+        return 0.0
+    share = profile / total
+    return float(share.size * ((share - 1.0 / share.size) ** 2).sum())
+
+
+def line_centroid(ink) -> tuple[float | None, int]:
+    """Where a text line's ink sits within its own height, averaged: upright words lean to the top."""
+    import numpy as np
+    rows = ink.sum(axis=1)
+    if rows.size == 0 or float(rows.max()) <= 0:
+        return None, 0
+    limit = float(rows.mean()) * 1.5
+    longest = max(4, int(rows.size * 0.06))
+    centroids: list[float] = []
+    start = None
+    for index in range(rows.size + 1):
+        on = index < rows.size and float(rows[index]) > limit
+        if on and start is None:
+            start = index
+        elif not on and start is not None:
+            length = index - start
+            if 3 <= length <= longest:
+                band = ink[start:index]
+                weight = float(band.sum())
+                if weight > 0:
+                    profile = band.sum(axis=1)
+                    centroids.append(float((profile * np.arange(length)).sum()) / weight / (length - 1))
+            start = None
+    if not centroids:
+        return None, 0
+    return float(np.mean(centroids)), len(centroids)
+
+
+def detect_rotation(png: Path) -> dict:
+    """Which way a page must be turned, from its own ink, and which turns are worth reading.
+
+    The two projection profiles settle the axis on their own: text makes peaks across its lines and a flat
+    profile along them. Which way up the page stands within that axis the ink settles only sometimes. A page
+    whose lines run across it and whose ink says nothing further is left as it was drawn -- a page turned
+    away on a guess is worse than a page left as it came, and the reading step tries the other way up when
+    the page answers nothing. A page whose lines run up it must be turned, and both turns are read.
+    """
+    import numpy as np
+    ink = ink_array(png)
+    rows = spikiness(binned(ink.sum(axis=1)))
+    cols = spikiness(binned(ink.sum(axis=0)))
+    ratio = round(rows / cols, 3) if cols > 0 else (999.0 if rows > 0 else 1.0)
+    if ratio >= AXIS_RATIO:
+        axis, candidates, sideways = "across", [0, 180], False
+    elif ratio <= 1.0 / AXIS_RATIO:
+        axis, candidates, sideways = "up", [90, 270], True
+    else:
+        return {"angle": 0, "how": "flat-axis", "axis": "unknown", "ratio": ratio,
+                "centroid": None, "lines": 0, "candidates": [0]}
+
+    scored = []
+    for angle in candidates:
+        # np.rot90 turns counter-clockwise, so a page upright after a clockwise turn of `angle` is k turns back.
+        centroid, lines = line_centroid(np.rot90(ink, k=(-angle // 90) % 4))
+        scored.append((angle, centroid, lines))
+    best = min(scored, key=lambda item: item[1] if item[1] is not None else 1.0)
+    settled = best[1] is not None and best[2] >= MIN_LINES and best[1] <= 0.5 - CENTROID_MARGIN
+    report = {"ratio": ratio, "axis": axis,
+              "centroid": None if best[1] is None else round(best[1], 3), "lines": best[2]}
+    if settled:
+        return {"angle": best[0], "how": "ink", "candidates": [best[0]], **report}
+    if not sideways:
+        # The lines run across the page and the ink says nothing further: read it as it was drawn.
+        return {"angle": 0, "how": "ink-kept", "candidates": [0], **report}
+    # The lines run up the page, so it must be turned; which of the two turns is settled by reading both.
+    return {"angle": None, "how": "sideways", "candidates": candidates, **report}
+
+
+def turn_page(png: Path, angle: int, work: Path) -> Path:
+    """The page turned clockwise to stand upright, kept beside the page it came from."""
+    if angle % 360 == 0:
+        return png
+    from PIL import Image
+    out = work / f"{png.stem}-up-{angle}.png"
+    with Image.open(png) as picture:
+        picture.transpose({90: Image.ROTATE_270, 180: Image.ROTATE_180,
+                           270: Image.ROTATE_90}[angle % 360]).save(out, "PNG")
+    return out
+
+
+def shrink_page(png: Path, work: Path, max_side: int) -> tuple[Path, list[int]]:
+    """The page as it is sent: no larger than the node's picture reader can see, and its measure."""
+    from PIL import Image
+    with Image.open(png) as picture:
+        if max(picture.size) <= max_side:
+            return png, [picture.width, picture.height]
+        scale = max_side / max(picture.size)
+        small = picture.resize((max(1, round(picture.width * scale)),
+                                max(1, round(picture.height * scale))), Image.LANCZOS)
+        out = work / f"{png.stem}-send.png"
+        small.save(out, "PNG")
+    return out, [small.width, small.height]
+
+
+def split_page(png: Path, work: Path) -> tuple[Path, Path]:
+    """The page cut into an upper and a lower part that overlap, so a cut answer can be read whole."""
+    from PIL import Image
+    with Image.open(png) as picture:
+        height = picture.height
+        middle = height // 2
+        edge = max(1, round(height * 0.12)) // 2
+        top_path, bottom_path = work / f"{png.stem}-top.png", work / f"{png.stem}-bottom.png"
+        picture.crop((0, 0, picture.width, min(height, middle + edge))).save(top_path, "PNG")
+        picture.crop((0, max(0, middle - edge), picture.width, height)).save(bottom_path, "PNG")
+    return top_path, bottom_path
+
+
+def join_halves(top: str, bottom: str) -> str:
+    """Two overlapping parts of one page, with the lines the overlap answered twice kept once."""
+    a = top.splitlines()
+    b = bottom.splitlines()
+    for size in range(min(len(a), len(b), 60), 0, -1):
+        if a[-size:] == b[:size]:
+            return "\n".join(a + b[size:]).strip()
+    return "\n".join(a + b).strip()
+
+
+def marker_counts(text: str) -> dict:
+    return {name: text.count(mark) for name, mark in MARKERS.items()}
+
+
+def page_score(text: str) -> int:
+    """How much of a page an answer holds: the words it read, less the places it gave up on."""
+    return 2 * len(HANGUL.findall(text)) + len(LETTER.findall(text)) - 20 * text.count(MARKERS["unreadable"])
+
+
+def reads_as_page(text: str) -> bool:
+    """Whether an answer holds a page's worth of words, rather than the nothing an upside-down page gets.
+
+    An answer that says what the page holds — a drawing, a seal, a signature, a hand-written line — stands
+    however short it is: a page of nothing but a stamp is read, not unread.
+    """
+    for name in ("picture", "stamp", "signature", "handwriting"):
+        if MARKERS[name] in text:
+            return True
+    return len(LETTER.findall(text)) >= MIN_PAGE_LETTERS and bool(HANGUL.findall(text))
+
+
+# ---------------------------------------------------------------- reading one document
+
+def render_pdf_page(pdf: Path, page: int, dpi: int, work: Path) -> Path:
+    """One page drawn as a picture; poppler applies the page's own declared rotation here."""
+    stem = work / f"p-{page:04d}"
+    for old in work.glob(f"{stem.name}*.png"):
+        old.unlink()
+    _, err = run_tool(["pdftoppm", "-r", str(dpi), "-png", "-f", str(page), "-l", str(page),
+                       str(pdf), str(stem)], timeout=240)
+    if err:
+        raise ReadError(f"pdftoppm: {err}")
+    files = sorted(work.glob(f"{stem.name}-*.png"))
+    if not files:
+        raise ReadError("pdftoppm answered no page")
+    return files[0]
+
+
+def image_to_png(source: Path, work: Path) -> Path:
+    """A document that is itself a picture, made into the PNG the engine takes."""
+    from PIL import Image
+    out = work / "p-0001-1.png"
+    with Image.open(source) as picture:
+        picture.convert("RGB").save(out, "PNG")
+    return out
+
+
+def page_text(pdf: Path, page: int) -> str:
+    """A page's own text layer, as it stands."""
+    body, err = run_tool(["pdftotext", "-enc", "UTF-8", "-layout", "-f", str(page), "-l", str(page),
+                          str(pdf), "-"], timeout=120)
+    if err:
+        raise ReadError(f"pdftotext: {err}")
+    return (body or "").strip()
+
+
+def read_page_as_text(row: dict, page: dict, source: Path) -> dict:
+    text = page_text(source, page["n"])
+    return {"n": page["n"], "method": "pdftotext", "backend": None, "model": None, "dpi": None,
+            "declared_rot": page["rot"], "rotation": {"angle": 0, "how": "none"},
+            "text": text, "finish": "stop", "truncated": False, "parts": 1,
+            "markers": marker_counts(text), "seconds": None,
+            "prompt_tokens": None, "output_tokens": None, "sent_px": None,
+            "error": None if text else "the text layer held no words"}
+
+
+def transcribe_picture(pool: BackendPool, shown: Path, work: Path, options: argparse.Namespace,
+                       tokens: int, split: bool = True) -> dict:
+    """One picture of a page read once: shrunk to what a node sees, asked, and rejoined where it was cut."""
+    sent, sent_px = shrink_page(shown, work, options.max_side)
+    answer = ask_engine(pool, [sent], TRANSCRIBE_PROMPT, tokens, options.timeout)
+    answer["calls"] = 1
+    parts = 1
+    if split and answer["finish"] == "length":
+        # The page outgrew its room: it is read in two overlapping parts and the parts joined.
+        top, bottom = split_page(shown, work)
+        upper = ask_engine(pool, [top], TRANSCRIBE_PROMPT + "\n" + PART_NOTES["top"],
+                           tokens, options.timeout)
+        lower = ask_engine(pool, [bottom], TRANSCRIBE_PROMPT + "\n" + PART_NOTES["bottom"],
+                           tokens, options.timeout)
+        answer = {"text": join_halves(upper["text"], lower["text"]), "finish": lower["finish"],
+                  "seconds": round(sum(a["seconds"] or 0 for a in (answer, upper, lower)), 1),
+                  "prompt_tokens": sum(a["prompt_tokens"] or 0 for a in (answer, upper, lower)),
+                  "output_tokens": sum(a["output_tokens"] or 0 for a in (answer, upper, lower)),
+                  "backend": "+".join(sorted({a["backend"] for a in (upper, lower)})),
+                  "model": "+".join(sorted({a["model"] for a in (upper, lower)}))}
+        answer["calls"] = 3
+        parts = 2
+    answer["sent_px"] = sent_px
+    answer["parts"] = parts
+    return answer
+
+
+def read_turn(pool: BackendPool, png: Path, angle: int, work: Path, options: argparse.Namespace,
+              notes: list[str], tokens: int, split: bool) -> tuple[int, dict] | None:
+    """One page read standing one way, or nothing and its reason when the node would not answer."""
+    try:
+        return angle, transcribe_picture(pool, turn_page(png, angle, work), work, options, tokens, split)
+    except ReadError as exc:
+        notes.append(f"{angle} degrees: {exc}")
+        return None
+
+
+
+
+def read_page_as_picture(row: dict, page: dict, source: Path, work: Path, pool: BackendPool,
+                         options: argparse.Namespace) -> dict:
+    """One page drawn, turned upright and transcribed, with what it could not read said plainly."""
+    record = {"n": page["n"], "method": "engine", "backend": None, "model": None, "dpi": options.dpi,
+              "declared_rot": page["rot"] or 0, "rotation": None, "text": "", "finish": None,
+              "truncated": False, "parts": 1, "markers": {}, "seconds": None,
+              "prompt_tokens": None, "output_tokens": None, "sent_px": None, "turns_read": 0,
+              "calls": 0, "notes": [], "error": None}
+    if row["format"] == IMAGE:
+        png = image_to_png(source, work)
+    else:
+        png = render_pdf_page(source, page["n"], options.dpi, work)
+
+    turned: set[int] = set()
+
+    def ask(angle: int, tokens: int, split: bool) -> tuple[int, dict] | None:
+        found = read_turn(pool, png, angle, work, options, record["notes"], tokens, split)
+        record["calls"] += found[1]["calls"] if found else 1
+        if found:
+            turned.add(angle)
+        return found
+
+    rotation = detect_rotation(png)
+    how = rotation["how"]
+    if rotation["angle"] is None:
+        # The lines run up the page: which of the two turns stands it up is settled by a short reading of
+        # each, and only the turn that wins is read whole.
+        tried = [found for found in (ask(angle, options.probe_tokens, split=False)
+                                     for angle in rotation["candidates"]) if found is not None]
+        how = "read-both"
+        chosen = max(tried, key=lambda found: page_score(found[1]["text"])) if tried else None
+        if chosen is None:
+            first = None
+        elif chosen[1]["finish"] == "stop" and reads_as_page(chosen[1]["text"]):
+            first = chosen  # the short reading already read the page whole
+        else:
+            first = ask(chosen[0], options.max_tokens, split=True)
+    else:
+        first = ask(rotation["angle"], options.max_tokens, split=True)
+        if first is not None and not reads_as_page(first[1]["text"]):
+            # The page answered nothing the way its ink said: the other way up is tried before it is given up.
+            upside = (rotation["angle"] + 180) % 360
+            other = ask(upside, options.probe_tokens, split=False)
+            if other is not None and page_score(other[1]["text"]) > page_score(first[1]["text"]):
+                whole = ask(upside, options.max_tokens, split=True)
+                if whole is not None:
+                    first, how = whole, rotation["how"] + "+answer"
+
+    record["turns_read"] = len(turned)
+    if first is None:
+        record["error"] = "; ".join(record["notes"]) or "the page was never read"
+        record["rotation"] = rotation
+        return record
+
+    angle, answer = first
+    standing = dict(rotation)
+    standing["angle"] = angle
+    standing["how"] = how
+    record["rotation"] = standing
+    record.update({"backend": answer["backend"], "model": answer["model"], "text": answer["text"].strip(),
+                   "finish": answer["finish"], "truncated": answer["finish"] == "length",
+                   "parts": answer["parts"], "markers": marker_counts(answer["text"]),
+                   "seconds": answer["seconds"], "prompt_tokens": answer["prompt_tokens"],
+                   "output_tokens": answer["output_tokens"], "sent_px": answer["sent_px"]})
+    if not record["text"]:
+        record["error"] = "the engine answered no words"
+    return record
+
+
+def pages_already_read(path: Path, row: dict, options: argparse.Namespace) -> dict[int, dict]:
+    """The pages a document already holds and the run need not ask again: read, whole, and at today's settings."""
+    if not path.is_file():
+        return {}
+    try:
+        record = json.loads(path.read_text(encoding="utf-8"))
+    except (json.JSONDecodeError, OSError):
+        return {}
+    source = record.get("source") or {}
+    if source.get("bytes") != row.get("bytes") or source.get("mtime") != row.get("mtime"):
+        return {}
+    settings = record.get("settings") or {}
+    if (settings.get("dpi") != options.dpi or settings.get("max_side") != options.max_side
+            or settings.get("max_tokens") != options.max_tokens):
+        return {}
+    return {page["n"]: page for page in record.get("pages") or [] if page.get("error") is None}
+
+
+def read_document(row: dict, pool: BackendPool | None, options: argparse.Namespace,
+                  hold) -> dict:
+    """One document read page by page, as the manifest says it must be.
+
+    `hold` is told each page as it is answered, so a long document shows its progress while it is being
+    read rather than only when it ends.
+    """
+    source = Path(row["source_path"])
+    started = time.time()
+    record: dict = {
+        "read_at": now(),
+        "doc_id": row.get("doc_id"),
+        "rel_path": row.get("rel_path"),
+        "source_path": row.get("source_path"),
+        "name": row.get("name"),
+        "format": row.get("format"),
+        "source": {"bytes": row.get("bytes"), "mtime": row.get("mtime"), "sha256": row.get("sha256")},
+        "route": row.get("route"),
+        "pages_expected": row.get("pages"),
+        "settings": {"dpi": options.dpi, "max_side": options.max_side, "max_tokens": options.max_tokens,
+                     "allow_hosted": options.allow_hosted},
+        "node": os.uname().nodename,
+        "pages": [],
+        "status": None,
+        "error": None,
+    }
+    if row.get("route") in ("unsupported", "error"):
+        record.update({"status": "error", "error": row.get("error") or f"the route cannot read {row.get('format')}"})
+        return record
+    if not row.get("page"):
+        record.update({"status": "empty", "error": None})
+        return record
+
+    held = {} if options.force else pages_already_read(Path(options.pages) / f"{row['doc_id']}.json",
+                                                       row, options)
+    work = Path(tempfile.mkdtemp(prefix="eye-read-"))
+
+    def keep(answer: dict) -> dict:
+        record["pages"].append(answer)
+        hold(row, answer)
+        return answer
+
+    try:
+        for page in row["page"]:
+            if page["n"] in held:
+                record["pages"].append(held[page["n"]])
+                continue
+            if page["text_trusted"]:
+                try:
+                    keep(read_page_as_text(row, page, source))
+                except ReadError as exc:
+                    keep({"n": page["n"], "method": "pdftotext", "text": "", "markers": {},
+                          "error": str(exc)})
+                continue
+            if pool is None:
+                keep({"n": page["n"], "method": "engine", "text": "", "markers": {},
+                      "error": "no engine is set up: the settings name no node"})
+                continue
+            try:
+                keep(read_page_as_picture(row, page, source, work, pool, options))
+            except ReadError as exc:
+                keep({"n": page["n"], "method": "engine", "text": "", "markers": {}, "error": str(exc)})
+            except Exception as exc:  # one page must not cost the run its other pages
+                keep({"n": page["n"], "method": "engine", "text": "", "markers": {},
+                      "error": f"{type(exc).__name__}: {exc}"})
+    finally:
+        if not options.keep_pages:
+            for leftover in work.glob("*"):
+                leftover.unlink(missing_ok=True)
+            work.rmdir()
+        else:
+            kept = Path(options.pages) / row["doc_id"]
+            kept.mkdir(parents=True, exist_ok=True)
+            for kept_file in work.glob("*"):
+                kept_file.replace(kept / kept_file.name)
+
+    failed = [page for page in record["pages"] if page.get("error")]
+    record["unreadable"] = [{"page": page["n"], "reason": page["error"]} for page in failed]
+    record["status"] = "ok" if not failed else ("partial" if len(failed) < len(record["pages"]) else "error")
+    record["seconds"] = round(time.time() - started, 1)
+    return record
+
+
+def cmd_read(args: argparse.Namespace) -> int:
+    out = Path(os.path.expanduser(args.out)) if args.out else RUNS_ROOT / args.run
+    manifest = out / "manifest.jsonl"
+    if not manifest.is_file():
+        print(f"no manifest at {manifest}; run scan first", file=sys.stderr)
+        return 2
+    args.pages = str(out / "pages")
+    rows = list(load_manifest(manifest).values())
+    if args.only:
+        needle = args.only.lower()
+        rows = [row for row in rows if needle in str(row.get("rel_path", "")).lower()]
+    if args.include:
+        rows = [row for row in rows if fnmatch.fnmatch(row.get("rel_path", ""), args.include)]
+    rows.sort(key=lambda row: row.get("rel_path") or "")
+    if args.limit:
+        rows = rows[:args.limit]
+
+    backends, notes = load_backends(args.settings, args.allow_hosted,
+                                    [name.strip() for name in args.node.split(",") if name.strip()])
+    pool = BackendPool(backends) if backends else None
+    engine_pages = sum(row.get("engine_pages") or 0 for row in rows)
+    text_pages = sum(row.get("text_pages") or 0 for row in rows)
+    print(f"documents {len(rows)}  pages {sum(row.get('pages') or 0 for row in rows)}  "
+          f"as text {text_pages}  by engine {engine_pages}")
+    print(f"engines: {', '.join(b.name for b in backends) or 'none'}"
+          + (f"  dpi {args.dpi}  max side {args.max_side}  tokens {args.max_tokens}" if backends else ""))
+    for note in notes:
+        print(f"  note: {note}")
+    if args.dry_run:
+        for row in rows[:20]:
+            print(" ", row.get("rel_path"), row.get("route"), row.get("pages"), row.get("engine_pages"))
+        return 0
+    if not backends and engine_pages:
+        print("no engine answers, and pages need one: only the text layers will be read", file=sys.stderr)
+
+    Path(args.pages).mkdir(parents=True, exist_ok=True)
+    log = open(out / "read.log", "a", encoding="utf-8")
+    started = time.time()
+    read: list[dict] = []
+    lock = threading.Lock()
+
+    def hold(row: dict, page: dict) -> None:
+        """One line of what a page was read as. Never a word of the page itself."""
+        rotation = page.get("rotation") or {}
+        with lock:
+            log.write(f"{now()}\t{row.get('rel_path')}\t{page.get('n')}\t{page.get('method')}\t"
+                      f"{page.get('backend') or '-'}\t{rotation.get('how', '-')}\t{rotation.get('angle', '-')}\t"
+                      f"{len(page.get('text') or '')}\t{page.get('calls') or 0}\t"
+                      f"{page.get('seconds') or '-'}\t{page.get('error') or ''}\n")
+            log.flush()
+
+    def work(row: dict) -> dict:
+        try:
+            return read_document(row, pool, args, hold)
+        except Exception as exc:  # a document that cannot be read is a record, not a stopped run
+            return {"doc_id": row.get("doc_id"), "rel_path": row.get("rel_path"), "status": "error",
+                    "error": f"{type(exc).__name__}: {exc}", "pages": [], "pages_expected": row.get("pages")}
+
+    try:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, args.jobs)) as pool_threads:
+            for index, record in enumerate(pool_threads.map(work, rows), 1):
+                write_json(Path(args.pages) / f"{record['doc_id']}.json", record)
+                with lock:
+                    read.append(record)
+                if index % 10 == 0 or index == len(rows):
+                    print(f"  {index}/{len(rows)}  {int(time.time() - started)}s")
+    finally:
+        log.close()
+
+    pages = [page for record in read for page in record.get("pages") or []]
+    summary = {
+        "at": now(),
+        "root": str(out),
+        "node": os.uname().nodename,
+        "seconds": round(time.time() - started, 1),
+        "documents": len(read),
+        "by_status": tally(read, "status"),
+        "pages": len(pages),
+        "by_method": tally(pages, "method"),
+        "by_backend": tally([page for page in pages if page.get("backend")], "backend"),
+        "by_rotation": tally([{"how": (page.get("rotation") or {}).get("how", "none")} for page in pages], "how"),
+        "rotated_pages": sum(1 for page in pages if (page.get("rotation") or {}).get("angle")),
+        "truncated_pages": sum(1 for page in pages if page.get("truncated")),
+        "pages_read_twice": sum(1 for page in pages if (page.get("turns_read") or 1) > 1),
+        "engine_calls": sum(page.get("calls") or 0 for page in pages),
+        "markers": {name: sum((page.get("markers") or {}).get(name, 0) for page in pages) for name in MARKERS},
+        "characters": sum(len(page.get("text") or "") for page in pages),
+        "output_tokens": sum(page.get("output_tokens") or 0 for page in pages),
+        "engine": pool.report() if pool else {"calls": {}, "set_aside": {}},
+        "unreadable_documents": [{"path": record.get("rel_path"), "error": record.get("error")}
+                                 for record in read if record.get("status") == "error"][:200],
+        "unreadable_pages": [{"path": record.get("rel_path"), "page": item["page"], "reason": item["reason"]}
+                             for record in read for item in record.get("unreadable") or []][:500],
+    }
+    write_json(out / "read-summary.json", summary)
+
+    print(f"\n{summary['documents']} documents, {summary['pages']} pages in {summary['seconds']}s")
+    for name in ("by_status", "by_method", "by_backend", "by_rotation"):
+        if summary[name]:
+            print(f"  {name}: " + ", ".join(f"{k}={v}" for k, v in summary[name].items()))
+    print("  markers: " + ", ".join(f"{k}={v}" for k, v in summary["markers"].items()))
+    print(f"  rotated {summary['rotated_pages']} pages, read twice {summary['pages_read_twice']}, "
+          f"cut and rejoined {summary['truncated_pages']}, {summary['engine_calls']} engine calls, "
+          f"{summary['characters']} characters, {summary['output_tokens']} output tokens")
+    if summary["engine"].get("set_aside"):
+        print(f"  set aside: " + ", ".join(f"{k} ({v})" for k, v in summary["engine"]["set_aside"].items()))
+    print(f"wrote {args.pages}\nwrote {out / 'read-summary.json'}")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     commands = parser.add_subparsers(dest="command", required=True)
@@ -574,6 +1384,30 @@ def main(argv: list[str] | None = None) -> int:
     scan.add_argument("--force", action="store_true", help="re-scan documents the manifest already holds")
     scan.add_argument("--dry-run", action="store_true", help="list what would be scanned and stop")
     scan.set_defaults(func=cmd_scan)
+
+    read = commands.add_parser("read", help="read a scanned folder's documents page by page")
+    read.add_argument("--out", help="the run folder holding the manifest (default the run below)")
+    read.add_argument("--run", default="default", help="the run folder under ~/.local/share/bmo/data/eye/transcribe")
+    read.add_argument("--jobs", type=int, default=min(8, (os.cpu_count() or 4)), help="documents at a time")
+    read.add_argument("--include", help="only documents whose relative path matches this glob")
+    read.add_argument("--only", help="only documents whose path holds this text")
+    read.add_argument("--limit", type=int, help="stop after this many documents")
+    read.add_argument("--force", action="store_true", help="read every page again, keeping no earlier answer")
+    read.add_argument("--dry-run", action="store_true", help="list what would be read and write nothing")
+    read.add_argument("--settings", default=DEFAULT_SETTINGS, help="the settings naming the engine nodes")
+    read.add_argument("--node", default="", help="only these nodes, by name, comma separated")
+    read.add_argument("--allow-hosted", action="store_true",
+                      help="let the hosted backend read a page when no node does: its words leave this machine")
+    read.add_argument("--dpi", type=int, default=DEFAULT_DPI, help="the resolution a page is drawn at")
+    read.add_argument("--max-side", type=int, default=DEFAULT_MAX_SIDE,
+                      help="the longest side of the picture a node is sent")
+    read.add_argument("--max-tokens", type=int, default=DEFAULT_MAX_TOKENS, help="the room a page's answer is given")
+    read.add_argument("--probe-tokens", type=int, default=DEFAULT_PROBE_TOKENS,
+                      help="the room a page's way up is tried out in, before it is read whole")
+    read.add_argument("--timeout", type=int, default=DEFAULT_TIMEOUT, help="how long one call to a node is waited for")
+    read.add_argument("--keep-pages", action="store_true",
+                      help="keep the pictures a page was drawn as, under the run folder")
+    read.set_defaults(func=cmd_read)
 
     args = parser.parse_args(argv)
     return args.func(args)

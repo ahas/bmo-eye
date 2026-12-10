@@ -45,3 +45,73 @@ changed, is kept as it stands and not looked at again, and each row is written a
 an interrupted run keeps what it read. `--force` reads every document again, `--jobs` sets how many
 documents are examined at once, and `--include`, `--only` and `--limit` narrow the folder. `--dry-run`
 lists what would be read and writes nothing.
+
+## The read
+
+`read` works through a manifest and answers what each page says. A page the scan found to carry a text
+layer of its own is taken from the file with `pdftotext -layout`, one page at a time, exactly as it
+stands: where a text layer exists it is the page's own writing, and the engine reads the same page worse —
+a notice the engine answered as "공공" for "공고" and "임주자" for "입주자" came out of `pdftotext`
+right. A page without one is drawn as a picture and shown to an engine node.
+
+A picture is drawn at `--dpi` (300 by default) with `pdftoppm`, which applies the page's declared
+`/Rotate`; a document that is itself a picture is used as it stands. It is then sent no larger than
+`--max-side` (2400 by default): a node's picture reader keeps about 300 tokens of a picture, so nothing
+above that is seen, and the bytes saved are the node's. The page is asked for `--max-tokens` (4096, as
+the unit's own `read` gives it) with thinking off, at the address and under the model name the settings'
+`[local]` section holds (`docs/engines.md`).
+
+### Which way up a page stands
+
+Poppler has already applied what the PDF declared, so what is left is the page a scanner laid down
+sideways or upside down without saying so. The run asks the page's own ink: the two projection profiles
+settle which way its lines run — text makes peaks across its lines and a flat profile along them — and
+where a text line's ink sits within its own height settles, when it settles, which way up it stands.
+
+What the ink cannot settle is settled by reading. A page whose lines run across it and whose ink says
+nothing further is read as it was drawn, and turned a half turn only when it answers nothing: a page
+turned away on a guess is worse than a page left as it came. A page whose lines run up it must be turned,
+so each of the two turns is read and the answer that holds the more words is kept. A turn is tried out at
+`--probe-tokens` (256) before it is read whole, because a page shown the wrong way up rambles to its token
+cap, which is minutes of a node; a turn whose short reading already stands as a page is kept as the
+reading. Asking the node which way up a page stands was tried and dropped: asked which of two turns stood
+a sideways page up, ten times over the sample pages it answered 270 degrees, wrong on the five that needed
+90.
+
+### What a page's answer carries
+
+The page is transcribed as Markdown with its tables kept, in the language it is written in. What is not
+printed text is marked where it stands: `[손글씨]` for handwriting and what it says, `[서명]` for a
+signature, `[도장]` for a stamp or seal, `[그림]` for a drawing, and `[읽지 못함: reason]` for anything the
+engine cannot read. An unclear letter is kept as the page shows it with `⟨확인 필요: reason⟩` after it, so
+a reading never guesses a word into being. The counts of these markers are kept per page, and the page is
+never failed by them: a page of nothing but a seal is a page that was read.
+
+A page whose answer is cut at its token room is read again in two parts that overlap, and the parts are
+joined where they agree.
+
+### The engines a page is shown to
+
+The nodes come from the settings, are asked in that order, and each holds one page at a time; a page that
+fails on one node is asked of the next, and a node that fails three calls in a row is set aside for the
+run and named in the summary. `--node` narrows the list. The hosted backend is asked only under
+`--allow-hosted`, since these documents carry names, signatures and seals and its words would leave the
+machine.
+
+### What a read leaves
+
+Each document answers into `pages/<doc id>.json`: how it was read, and per page the method, the node and
+model that answered, the resolution and the turn applied and how it was settled, the answer, the marker
+counts, the tokens and seconds, and the reason for any page that was not read. `read.log` holds one line
+per page and `read-summary.json` the counts over the run — by method, by node, by how the way up was
+settled, the markers over all pages, the characters and tokens, and every page that was not read with its
+reason.
+
+The log and the summary hold no word of any document: page numbers, methods, nodes, timings and counts
+only. What a document says reaches one file, its own page record, until the Markdown step puts it beside
+the document.
+
+`read` is resumable at the page: a page already answered, with no error, is kept when the document's size
+and modification time and the run's `--dpi`, `--max-side` and `--max-tokens` are unchanged, so a run
+interrupted or retried asks only what it has not read. `--force` reads every page again, and
+`--keep-pages` leaves the pictures a page was drawn as under the run folder.
