@@ -67,15 +67,19 @@ impl Ground {
   /// none is asked of the receiver all the same and refused by its answer. Nothing is opened before that
   /// answer has been read, and a call whose ground cannot be read is refused rather than let reach every path.
   pub async fn of(session: Option<&Value>, settings: &Settings) -> Result<Self, String> {
-    let agent = variable(AGENT_VARIABLE, session);
+    Self::asked(agent_of(session).as_deref(), settings).await
+  }
 
+  /// The standing of a hand naming `agent`, or naming none, asked of the receiver. The service reaches it with
+  /// the agent a look names, since it holds no turn of its own.
+  pub async fn asked(agent: Option<&str>, settings: &Settings) -> Result<Self, String> {
     let (address, token) = receiver(settings).ok_or_else(|| {
       format!(
         "ground-unknown: the receiver is named nowhere this call reads, so whose folders are the caller's own \
          cannot be read; it stands in {RECEIVER_FILE} under the data root"
       )
     })?;
-    let answered = acting_ground(&address, &token, agent.as_deref()).await?;
+    let answered = acting_ground(&address, &token, agent).await?;
 
     let subject = answered.get("subject").and_then(Value::as_str).map(str::to_owned);
 
@@ -94,6 +98,11 @@ impl Ground {
     }
 
     Ok(Self { subject, folders })
+  }
+
+  /// The relation subject the receiver answered these folders for, where it named one.
+  pub fn subject(&self) -> Option<&str> {
+    self.subject.as_deref()
   }
 
   /// Where the source a word names stands, judged for this call: the place it resolves to, answered for the
@@ -148,6 +157,11 @@ impl std::fmt::Debug for Ground {
   fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
     out.debug_tuple("own").field(&self.subject).field(&self.folders).finish()
   }
+}
+
+/// The agent the turn is: the one its environment or its record names, read for the receiver to answer a ground for.
+pub fn agent_of(session: Option<&Value>) -> Option<String> {
+  variable(AGENT_VARIABLE, session)
 }
 
 /// One variable of the turn the call is made in: the environment the host hands the call names it, else the run

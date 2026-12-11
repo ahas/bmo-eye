@@ -78,6 +78,7 @@ bmo-app-transport.workspace = true
 bmo-eye-client = { path = "crates/client" }
 eye-server = { path = "crates/server" }
 reqwest.workspace = true
+rusqlite.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
 

@@ -79,7 +79,7 @@ async fn stand_in_held(
 }
 
 /// A reply that counts the pictures it was sent, as a local engine's timing block reports them.
-fn counting() -> Reply {
+pub(crate) fn counting() -> Reply {
   Arc::new(|body| {
     let images = body["messages"][0]["content"]
       .as_array()
@@ -101,14 +101,14 @@ fn chat(content: &str, finish_reason: &str) -> Reply {
 }
 
 /// A service whose chain is the stand-in local engine nodes named, then a stand-in OpenRouter where one is given.
-struct Service {
-  base: String,
-  token: String,
-  dir: std::path::PathBuf,
+pub(crate) struct Service {
+  pub(crate) base: String,
+  pub(crate) token: String,
+  pub(crate) dir: std::path::PathBuf,
   openrouter: Option<Received>,
 }
 
-async fn service_with(nodes: Vec<(&str, Reply)>, openrouter: Option<Reply>) -> Service {
+pub(crate) async fn service_with(nodes: Vec<(&str, Reply)>, openrouter: Option<Reply>) -> Service {
   let mut addrs = Vec::new();
   for (name, reply) in nodes {
     let (address, _) = stand_in(reply).await;
@@ -135,9 +135,28 @@ async fn service_on(
 ) -> Service {
   static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
   let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-  let dir = std::env::temp_dir().join(format!("bmo-eye-test-{}-{n}", std::process::id()));
-  let _ = std::fs::remove_dir_all(&dir);
-  std::fs::create_dir_all(&dir).unwrap();
+  // The service's folder stands beside an env folder naming a stand-in receiver, which is where a call reads it:
+  // it answers every agent the folder the service stands in and a call naming none as the real one does.
+  let base = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
+    .join(format!("bmo-eye-test-{}-{n}", std::process::id()));
+  let _ = std::fs::remove_dir_all(&base);
+  std::fs::create_dir_all(base.join("eye")).unwrap();
+  std::fs::create_dir_all(base.join("env")).unwrap();
+  let dir = std::fs::canonicalize(base.join("eye")).unwrap();
+  let folder = dir.to_string_lossy().to_string();
+  let (receiver, _) = crate::ground::receiver_by(move |supervisor| match supervisor {
+    Some(_) => (
+      axum::http::StatusCode::OK,
+      serde_json::json!({"subject": "user:1", "folders": [folder]}),
+    ),
+    None => crate::ground::no_agent(),
+  })
+  .await;
+  std::fs::write(
+    base.join("env/receiver.env"),
+    format!("RECEIVER_ADDRESS={receiver}\nRECEIVER_TOKEN=receiver-token\n"),
+  )
+  .unwrap();
   let mut settings = Settings {
     listen: "127.0.0.1:0".into(),
     root: dir.to_string_lossy().to_string(),
@@ -219,6 +238,7 @@ async fn see(service: &Service, options: NewOptions) -> Look {
         }],
         options,
         labels: Default::default(),
+        agent: None,
       },
       30_000,
     )
@@ -240,6 +260,7 @@ async fn read(service: &Service, options: NewOptions) -> Look {
         }],
         options,
         labels: Default::default(),
+        agent: None,
       },
       30_000,
     )
@@ -254,7 +275,7 @@ fn json_format() -> NewOptions {
   }
 }
 
-fn png() -> Vec<u8> {
+pub(crate) fn png() -> Vec<u8> {
   // A one-pixel PNG is enough: the stand-in counts pictures, it does not read them.
   const ONE: &[u8] = &[
     0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0x0d, b'I', b'H', b'D', b'R', 0, 0, 0, 1, 0,
@@ -280,6 +301,7 @@ async fn a_look_walks_its_chain_and_records_every_rung() {
         }],
         options: NewOptions::default(),
         labels: Default::default(),
+        agent: None,
       },
       30_000,
     )
@@ -464,6 +486,7 @@ async fn a_look_with_more_sources_than_its_mode_takes_answers_too_large() {
         sources: pair,
         options: NewOptions::default(),
         labels: Default::default(),
+        agent: None,
       },
       0,
     )
@@ -480,6 +503,7 @@ async fn a_look_with_more_sources_than_its_mode_takes_answers_too_large() {
         sources: many,
         options: NewOptions::default(),
         labels: Default::default(),
+        agent: None,
       },
       0,
     )
@@ -505,6 +529,7 @@ async fn a_question_over_its_ceiling_answers_bad_request() {
         }],
         options: NewOptions::default(),
         labels: Default::default(),
+        agent: None,
       },
       0,
     )
@@ -604,6 +629,7 @@ async fn a_mode_refuses_what_it_does_not_read() {
         }],
         options: NewOptions::default(),
         labels: Default::default(),
+        agent: Some("agent-a".into()),
       },
       0,
     )
@@ -686,6 +712,7 @@ async fn a_service_whose_backends_cannot_be_reached_answers_not_ready_and_still_
         }],
         options: NewOptions::default(),
         labels: Default::default(),
+        agent: None,
       },
       0,
     )
@@ -865,6 +892,7 @@ async fn a_multi_page_read_keeps_a_page_cut_at_its_cap() {
           ..NewOptions::default()
         },
         labels: Default::default(),
+        agent: None,
       },
       30_000,
     )
@@ -960,6 +988,7 @@ async fn a_busy_node_is_passed_over_for_a_free_one() {
         }],
         options: NewOptions::default(),
         labels: Default::default(),
+        agent: None,
       },
       0,
     )
@@ -977,6 +1006,7 @@ async fn a_busy_node_is_passed_over_for_a_free_one() {
         }],
         options: NewOptions::default(),
         labels: Default::default(),
+        agent: None,
       },
       30_000,
     )
@@ -1009,6 +1039,7 @@ async fn a_node_reading_a_look_stands_busy_in_the_modes() {
         }],
         options: NewOptions::default(),
         labels: Default::default(),
+        agent: None,
       },
       0,
     )
@@ -1158,6 +1189,7 @@ async fn a_korean_question_reaches_the_model_in_english_and_asks_for_a_korean_an
           }],
           options: NewOptions::default(),
           labels: Default::default(),
+          agent: None,
         },
         30_000,
       )
@@ -1200,6 +1232,7 @@ async fn a_question_goes_as_written_where_no_gate_answers() {
         }],
         options: NewOptions::default(),
         labels: Default::default(),
+        agent: None,
       },
       30_000,
     )
@@ -1222,11 +1255,12 @@ fn a_starting_server_closes_the_looks_a_stopped_one_left_open() {
     sources: vec![],
     options: NewOptions::default(),
     labels: Default::default(),
+    agent: None,
   };
-  let queued = store.create_look(look(), &[]).unwrap();
-  let running = store.create_look(look(), &[]).unwrap();
+  let queued = store.create_look(look(), &[], None).unwrap();
+  let running = store.create_look(look(), &[], None).unwrap();
   store.set_running(running.id).unwrap();
-  let stopped = store.create_look(look(), &[]).unwrap();
+  let stopped = store.create_look(look(), &[], None).unwrap();
   store.stop(stopped.id).unwrap();
 
   assert_eq!(store.close_left_open().unwrap(), vec![queued.id, running.id]);
@@ -1238,5 +1272,30 @@ fn a_starting_server_closes_the_looks_a_stopped_one_left_open() {
   }
   assert_eq!(store.look(stopped.id).unwrap().state, "stopped");
   assert!(store.close_left_open().unwrap().is_empty());
+  let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn a_store_made_before_a_look_kept_its_subject_gains_the_column_and_keeps_its_looks() {
+  let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
+    .join(format!("bmo-eye-old-store-{}", std::process::id()));
+  let _ = std::fs::remove_dir_all(&dir);
+  std::fs::create_dir_all(&dir).unwrap();
+  rusqlite::Connection::open(dir.join("eye.db"))
+    .unwrap()
+    .execute_batch(
+      "create table looks (
+         id integer primary key autoincrement, mode text not null, state text not null,
+         question text not null, sources text not null, options text not null,
+         backend text, chain text not null, answer text, speech text, frames text, pages text,
+         usage text not null, error text, labels text not null,
+         created_at integer not null, started_at integer, ended_at integer);
+       insert into looks (mode, state, question, sources, options, chain, usage, labels, created_at)
+       values ('see', 'done', 'what?', '[]', '{}', '[]', '{}', '{}', 1);",
+    )
+    .unwrap();
+  let store = Store::open(&dir).unwrap();
+  assert_eq!(store.look(1).unwrap().subject, None);
+  let _ = Store::open(&dir).unwrap();
   let _ = std::fs::remove_dir_all(&dir);
 }

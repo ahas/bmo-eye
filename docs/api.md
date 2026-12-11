@@ -80,6 +80,7 @@ look is a member of the service and keeps its record after it ends.
 | `sources` | Required; one to sixteen sources, each of the shapes below |
 | `options` | Optional; the mode's own options, refused where a mode holds none of that name |
 | `labels` | Optional; a map of strings, the caller's own metadata |
+| `agent` | Optional; the agent the look is made for, whose folders a `path` source opens beneath; a look naming none opens no path |
 
 **A source** is one of three shapes, distinguished by `kind`:
 
@@ -87,7 +88,7 @@ look is a member of the service and keeps its record after it ends.
 |---|---|---|
 | `upload` | `uploadId` | bytes the caller sent to `POST /uploads` |
 | `url` | `url` | an `https` address the server fetches, or downloads with `yt-dlp` where it holds a video page |
-| `path` | `path` | an absolute path on the server's node, under the source root the settings name |
+| `path` | `path` | an absolute path on the server's node, beneath the folders the receiver answers for the look's `agent` |
 
 An `upload` source's id is also taken as `upload_id`, the name some callers send; the server writes it as
 `uploadId` wherever it answers a source.
@@ -96,25 +97,31 @@ An `upload` source's id is also taken as `upload_id`, the name some callers send
 where its bytes are a video file; a YouTube link and any other video page address are `url` sources,
 downloaded on the node with `yt-dlp` (`docs/modes.md`, 「watch: video」).
 
-**A source is judged where it is named**, by the hand naming it and before any look is made. A source that is an
-`https` address, or a video page, the server fetches and it opens no folder, so a call naming only
-such addresses is answered with no ground of the caller's and asks the receiver nothing. A source that is a path
-on this machine reaches the folders that are the account the call acts as's own and nothing else, and whose
-folders those are the receiver answers for the account the call acts as (bmo-receiver's `docs/room-files.md`,
-「Tools that take a path」): the isolation home of the account, the work folder of each agent it owns, and the
-kept files, the pictures and the outbox of every room it stands in. No hand keeps the machine whole by an identity or a marker
-of its own: neither the administrator's account, nor a run the job runner holds, nor a step of the command run
-outside an agent's turn has a path opened by its own. The turn's agent is named by the run a resident program's
-place says is going, else by the record's variables, and a hand naming no agent is asked of the receiver without a
-supervisor and refused by its `no-agent` answer, so a path it names opens no folder. A path beyond the caller's
-ground is refused with one sentence, `path-outside: the path is not one of the caller's own`, which says nothing
-of the file it refused: a path that stands, one that does not, and one that runs out of the caller's own folder
-through a link are answered alike. The word is resolved to the place it stands for before it is judged, so the
-file the judgement passed is the file the look reads, and the source is recorded as that place.
+**A source is judged where it is named**, before any look is made, by the folders the receiver answers for the
+agent the look is made for. A source that is an `https` address, or a video page, the server fetches and an
+`upload` is the caller's own bytes: neither opens a folder, so a look naming only such sources is answered with no
+agent and asks the receiver nothing. A source that is a path on this machine reaches the folders that are the
+agent's own and nothing else. Whose folders those are the receiver answers for the agent from the relations it
+keeps, by organisation, user and ownership (bmo-receiver's `docs/room-files.md`, 「Tools that take a path」):
+no hand keeps the machine whole by an identity or a marker of its own, and neither an administrator, nor a run
+the job runner holds, nor the deployment's own call has a path opened by its own.
 
-Reaching these routes at all takes the unit's token, which the deployment's own hand and the tool it places
-hold; the judgement above is what binds a call that names a path. A ground that cannot be read refuses a call
-that names a path rather than let reach every path; a call naming only an address is answered with no ground.
+- The tool and the command name the agent of the turn they run in, read from the run a resident program's place
+  says is going, else from the record's variables, and send it as `agent`. The server asks the receiver for that
+  agent once for a look that names a path, and opens each path beneath the folders answered.
+- A look naming no agent is asked of the receiver all the same and refused by its `no-agent` answer, so a path it
+  names opens no folder; an agent the receiver does not know is refused with its own words. Both answer `403`
+  `ground-unknown`, as does a receiver that cannot be reached or answers no folder.
+- A path beyond the agent's folders is refused `403` `path-outside` with one sentence, `the path is not one of the
+  caller's own`, which says nothing of the file it refused: a path that stands, one that does not, and one that
+  runs out of a folder through a link or a `..` are answered alike. A path that is not absolute is refused `422`.
+- The word is resolved to the place it stands for before it is judged, the source is recorded as that place, and
+  the look reads that file through the same folders, so the file the judgement passed is the file the look reads.
+- The look keeps `subject`, the relation subject (`user:<account>` or `unit:<unit>`) the receiver answered the
+  folders for. A look that named no path asks no receiver and keeps none.
+
+Reaching these routes at all takes the unit's token, which the deployment's own hand and the tool it places hold;
+the judgement above is what binds a source that is a path.
 
 **A look:**
 
@@ -135,6 +142,7 @@ that names a path rather than let reach every path; a call naming only an addres
 | `usage` | `{ "promptTokens", "outputTokens", "firstTokenMs", "totalMs" }` of the answering backend, each null where it does not apply |
 | `error` | Why the look failed or was stopped, or null |
 | `labels` | The caller's map |
+| `subject` | The relation subject the receiver answered the look's folders for, or null where no source is a path |
 | `createdAt`, `startedAt`, `endedAt` | When it was taken in, when a backend began, when it ended; the last two null until they happen |
 
 `answer.text` is the answer in the language the question was asked in. `answer.format` is `text`,
@@ -170,10 +178,12 @@ wrote; a page's own `truncated` says the same of that page.
 |---|---|---|
 | 400 | `bad-request` | The body or query is not the shape above, a mode is unknown, or an option is not the one the mode takes |
 | 401 | `unauthorized` | The token is missing or wrong |
+| 403 | `ground-unknown` | A source is a path and the receiver answers no folder for the look's `agent`: none named, one unknown to it, or the receiver cannot be reached |
+| 403 | `path-outside` | A source is a path beyond the folders answered for the look's `agent` |
 | 404 | `not-found` | No look or upload of that id |
 | 404 | `no-route` | No route answers this method and path |
 | 413 | `too-large` | An upload over the ceiling, or more sources than the route takes |
-| 422 | `unsupported-source` | The mode takes no such source: an image in `watch`, a document that is not a PDF or an image in `read`, a `path` outside the source root |
+| 422 | `unsupported-source` | The mode takes no such source: an image in `watch`, a document that is not a PDF or an image in `read`, a `path` that is not absolute or names no file |
 | 500 | `failed` | A store call behind the route failed; `error` is the store's sentence |
 | 503 | `not-ready` | Its store cannot be read, so no look can be created; `Retry-After` says when to ask again |
 

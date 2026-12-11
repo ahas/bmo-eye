@@ -31,7 +31,7 @@ impl Store {
            question text not null, sources text not null, options text not null,
            backend text, chain text not null, answer text, speech text, frames text, pages text,
            usage text not null, error text, labels text not null,
-           created_at integer not null, started_at integer, ended_at integer);
+           created_at integer not null, started_at integer, ended_at integer, subject text);
          create table if not exists uploads (
            id integer primary key autoincrement, media_type text not null, bytes integer not null,
            sha256 text not null, created_at integer not null);
@@ -39,6 +39,16 @@ impl Store {
            id integer primary key autoincrement, kind text not null, at integer not null, data text not null);",
       )
       .map_err(|e| e.to_string())?;
+    // A store made before a look kept its subject gets the column here.
+    let kept_subject = conn
+      .prepare("select 1 from pragma_table_info('looks') where name = 'subject'")
+      .and_then(|mut found| found.exists([]))
+      .map_err(|e| e.to_string())?;
+    if !kept_subject {
+      conn
+        .execute("alter table looks add column subject text", [])
+        .map_err(|e| e.to_string())?;
+    }
     Ok(Store {
       conn: Arc::new(Mutex::new(conn)),
       root: root.to_path_buf(),
@@ -53,7 +63,12 @@ impl Store {
     self.conn.lock().unwrap_or_else(|e| e.into_inner())
   }
 
-  pub fn create_look(&self, look: NewLook, sources: &[Source]) -> Result<Look, String> {
+  pub fn create_look(
+    &self,
+    look: NewLook,
+    sources: &[Source],
+    subject: Option<&str>,
+  ) -> Result<Look, String> {
     let created = now_ms();
     let labels = serde_json::to_string(&look.labels).map_err(|e| e.to_string())?;
     let options = serde_json::to_string(&look.options.filled()).map_err(|e| e.to_string())?;
@@ -61,9 +76,9 @@ impl Store {
     let conn = self.lock();
     conn
       .execute(
-        "insert into looks (mode, state, question, sources, options, chain, usage, labels, created_at)
-         values (?1, 'queued', ?2, ?3, ?4, '[]', '{}', ?5, ?6)",
-        params![look.mode.as_str(), look.question, sources, options, labels, created],
+        "insert into looks (mode, state, question, sources, options, chain, usage, labels, created_at, subject)
+         values (?1, 'queued', ?2, ?3, ?4, '[]', '{}', ?5, ?6, ?7)",
+        params![look.mode.as_str(), look.question, sources, options, labels, created, subject],
       )
       .map_err(|e| e.to_string())?;
     let id = conn.last_insert_rowid();
@@ -76,7 +91,7 @@ impl Store {
     let row = conn
       .query_row(
         "select id, mode, state, question, sources, options, backend, chain, answer, speech, frames, pages,
-                usage, error, labels, created_at, started_at, ended_at from looks where id = ?1",
+                usage, error, labels, created_at, started_at, ended_at, subject from looks where id = ?1",
         params![id],
         read_look,
       )
@@ -95,7 +110,7 @@ impl Store {
     let conn = self.lock();
     let mut sql = String::from(
       "select id, mode, state, question, sources, options, backend, chain, answer, speech, frames, pages,
-              usage, error, labels, created_at, started_at, ended_at from looks where id > ?1",
+              usage, error, labels, created_at, started_at, ended_at, subject from looks where id > ?1",
     );
     if mode.is_some() {
       sql.push_str(" and mode = ?2");
@@ -361,5 +376,6 @@ fn read_look(r: &rusqlite::Row<'_>) -> rusqlite::Result<Look> {
     created_at: r.get(15)?,
     started_at: r.get(16)?,
     ended_at: r.get(17)?,
+    subject: r.get(18)?,
   })
 }

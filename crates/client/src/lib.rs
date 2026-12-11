@@ -261,6 +261,10 @@ pub struct Look {
   #[serde(skip_serializing_if = "Option::is_none")]
   pub error: Option<String>,
   pub labels: std::collections::BTreeMap<String, String>,
+  /// The relation subject (`user:<account>` or `unit:<unit>`) the receiver answered the look's folders for,
+  /// where a source of it is a path.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub subject: Option<String>,
   pub created_at: i64,
   #[serde(skip_serializing_if = "Option::is_none")]
   pub started_at: Option<i64>,
@@ -453,6 +457,10 @@ pub struct NewLook {
   pub options: NewOptions,
   #[serde(default)]
   pub labels: std::collections::BTreeMap<String, String>,
+  /// The agent the look is made for: a source that is a path opens only beneath the folders the receiver
+  /// answers for it, and a look naming none reaches no path.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub agent: Option<String>,
 }
 
 /// Bytes a caller sent here.

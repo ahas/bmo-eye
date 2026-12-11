@@ -9,7 +9,7 @@
             }
           }
         },
-        "description": "A failure, in the common error shape. The codes:\n- `bad-request` (400): the body or query is not the shape the route takes, a mode is unknown, or an option is not the one the mode takes\n- `unauthorized` (401): the bearer token is missing or wrong\n- `not-found` (404): no look or upload of that id\n- `no-route` (404): no route answers this method and path\n- `too-large` (413): an upload over the ceiling, or more sources than the route takes\n- `unsupported-source` (422): the mode takes no such source\n- `failed` (500): a store call behind the route failed; the sentence is the store's\n- `not-ready` (503): its store cannot be read, so no look can be created; `Retry-After` says when to ask again"
+        "description": "A failure, in the common error shape. The codes:\n- `bad-request` (400): the body or query is not the shape the route takes, a mode is unknown, or an option is not the one the mode takes\n- `unauthorized` (401): the bearer token is missing or wrong\n- `ground-unknown` (403): the receiver answered no folder for the agent the look names, so a path source is refused\n- `path-outside` (403): the path is not beneath the folders answered for the agent the look names\n- `not-found` (404): no look or upload of that id\n- `no-route` (404): no route answers this method and path\n- `too-large` (413): an upload over the ceiling, or more sources than the route takes\n- `unsupported-source` (422): the mode takes no such source\n- `failed` (500): a store call behind the route failed; the sentence is the store's\n- `not-ready` (503): its store cannot be read, so no look can be created; `Retry-After` says when to ask again"
       }
     },
     "schemas": {
@@ -304,6 +304,13 @@
           "state": {
             "type": "string"
           },
+          "subject": {
+            "description": "The relation subject (`user:<account>` or `unit:<unit>`) the receiver answered the look's folders for,\nwhere a source of it is a path.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "usage": {
             "$ref": "#/components/schemas/Usage"
           }
@@ -372,6 +379,13 @@
       "NewLook": {
         "description": "A look taken in.",
         "properties": {
+          "agent": {
+            "description": "The agent the look is made for: a source that is a path opens only beneath the folders the receiver\nanswers for it, and a look naming none reaches no path.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "labels": {
             "additionalProperties": {
               "type": "string"
@@ -1017,6 +1031,8 @@
         "x-codes": [
           "unauthorized",
           "bad-request",
+          "ground-unknown",
+          "path-outside",
           "not-found",
           "too-large",
           "unsupported-source",

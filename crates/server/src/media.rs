@@ -7,6 +7,7 @@ use base64::Engine as _;
 use bmo_eye_client::*;
 
 use crate::config::{Settings, expand};
+use crate::ground::Ground;
 use crate::store::Store;
 
 /// One picture on its way to a node.
@@ -165,7 +166,7 @@ pub async fn read_source(
   settings: &Settings,
   store: &Store,
   source: &Source,
-  root: &Path,
+  ground: Option<&Ground>,
 ) -> Result<(Vec<u8>, String, Option<PathBuf>), String> {
   let kind = source.kind.as_str();
   match kind {
@@ -177,13 +178,10 @@ pub async fn read_source(
     }
     "path" => {
       let path = source.path.clone().ok_or("a path source without a path")?;
-      let p = expand(&path);
-      if !p.starts_with(expand(&root.to_string_lossy())) && !p.is_absolute() {
-        return Err(format!("{path}: a path source must be absolute"));
-      }
-      let bytes = std::fs::read(&p).map_err(|e| format!("{path}: {e}"))?;
+      let ground = ground.ok_or("a path source without the ground it was judged by")?;
+      let bytes = ground.read(&path)?;
       let media = media_type_of(&path).unwrap_or("application/octet-stream").to_string();
-      Ok((bytes, media, Some(p)))
+      Ok((bytes, media, Some(PathBuf::from(path))))
     }
     "url" => {
       let url = source.url.clone().ok_or("a url source without a url")?;

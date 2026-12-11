@@ -19,6 +19,7 @@ use sha2::Digest as _;
 
 use crate::chain::{Chain, modes};
 use crate::config::{Settings, expand};
+use crate::ground::Ground;
 use crate::media::{self, Material};
 use crate::pool::NodePool;
 use crate::store::{Outcome, Store};
@@ -234,6 +235,17 @@ async fn create_look(
   if let Some(why) = body.options.refusal_for(body.mode) {
     return failure(StatusCode::BAD_REQUEST, "bad-request", why);
   }
+  // A source that is a path opens only beneath the folders the receiver answers for the agent the look is made
+  // for; a look naming no agent is asked of the receiver all the same and refused by its answer, so it reaches no
+  // path while its addresses and uploads are answered.
+  let ground = if body.sources.iter().any(|s| matches!(s, SourceRef::Path { .. })) {
+    match Ground::asked(body.agent.as_deref(), &app.settings).await {
+      Ok(ground) => Some(ground),
+      Err(why) => return ground_failure(why),
+    }
+  } else {
+    None
+  };
   // The sources are read once here, so a missing upload or an unreadable path is refused as a request.
   let mut described = Vec::new();
   for source in &body.sources {
@@ -246,18 +258,34 @@ async fn create_look(
         described.push(media::describe(source, upload.bytes, &upload.media_type));
       }
       SourceRef::Path { path } => {
-        let p = expand(path);
-        let size = match std::fs::metadata(&p) {
-          Ok(m) => m.len() as i64,
-          Err(e) => {
-            return failure(StatusCode::UNPROCESSABLE_ENTITY, "unsupported-source", format!("{path}: {e}"));
-          }
+        let Some(ground) = &ground else {
+          return failure(StatusCode::FORBIDDEN, "ground-unknown", "no ground was read for a path source");
         };
-        let media = media::media_type_of(path).unwrap_or("application/octet-stream");
-        if let Err(why) = fits(body.mode, media) {
-          return failure(StatusCode::UNPROCESSABLE_ENTITY, "unsupported-source", format!("{path}: {why}"));
+        if !std::path::Path::new(path).is_absolute() {
+          return failure(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "unsupported-source",
+            format!("{path}: a path source must be absolute"),
+          );
         }
-        described.push(media::describe(source, size, media));
+        // The place the word resolves to is judged, recorded and later read, so the file judged is the file looked at.
+        let resolved = match ground.resolved(path) {
+          Ok(resolved) => resolved,
+          Err(why) => return ground_failure(why),
+        };
+        let size = match ground.measure(&resolved) {
+          Ok(size) => size as i64,
+          Err(why) => return ground_failure(why),
+        };
+        let media = media::media_type_of(&resolved).unwrap_or("application/octet-stream");
+        if let Err(why) = fits(body.mode, media) {
+          return failure(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "unsupported-source",
+            format!("{resolved}: {why}"),
+          );
+        }
+        described.push(media::describe(&SourceRef::Path { path: resolved }, size, media));
       }
       SourceRef::Url { url } if !url.starts_with("https://") => {
         return failure(
@@ -275,14 +303,15 @@ async fn create_look(
       }
     }
   }
-  let look = match app.store.create_look(body, &described) {
+  let subject = ground.as_ref().and_then(Ground::subject).map(str::to_owned);
+  let look = match app.store.create_look(body, &described, subject.as_deref()) {
     Ok(l) => l,
     Err(e) => return failure(StatusCode::INTERNAL_SERVER_ERROR, "failed", e),
   };
   let _ = app.store.event("look.created", &serde_json::json!({"id": look.id}));
   let id = look.id;
   let app2 = app.clone();
-  tokio::spawn(async move { run_look(app2, id).await });
+  tokio::spawn(async move { run_look(app2, id, ground).await });
   if wait == 0 {
     return (StatusCode::CREATED, Json(app.store.look(id).unwrap_or(look))).into_response();
   }
@@ -298,6 +327,17 @@ async fn create_look(
       Ok(_) => tokio::time::sleep(std::time::Duration::from_millis(100)).await,
       Err(e) => return failure(StatusCode::INTERNAL_SERVER_ERROR, "failed", e),
     }
+  }
+}
+
+/// The refusal of a call whose ground cannot be read or does not reach the path it names: the receiver's refusal and
+/// the one sentence for a path beyond the ground are `forbidden`, any other why is a source the mode cannot take.
+fn ground_failure(why: String) -> Response {
+  match why.split_once(": ") {
+    Some((code @ ("ground-unknown" | "path-outside"), sentence)) => {
+      failure(StatusCode::FORBIDDEN, code, sentence)
+    }
+    _ => failure(StatusCode::UNPROCESSABLE_ENTITY, "unsupported-source", why),
   }
 }
 
@@ -527,7 +567,7 @@ where
 use futures_util::StreamExt as _;
 
 /// The work behind one look: the sources, the frames and speech, then the chain.
-pub async fn run_look(app: Arc<App>, id: i64) {
+pub async fn run_look(app: Arc<App>, id: i64, ground: Option<Ground>) {
   let look = match app.store.look(id) {
     Ok(l) => l,
     Err(_) => return,
@@ -538,7 +578,7 @@ pub async fn run_look(app: Arc<App>, id: i64) {
   let _ = app.store.set_running(id);
   let _ = app.store.event("look.running", &serde_json::json!({"id": id}));
   let mode = Mode::parse(&look.mode).unwrap_or(Mode::See);
-  let outcome = prepare_and_answer(&app, &look, mode).await;
+  let outcome = prepare_and_answer(&app, &look, mode, ground.as_ref()).await;
   let state = if outcome.error.is_none() { LookState::Done } else { LookState::Failed };
   if let Err(e) = app.store.finish(id, state, &outcome) {
     let failed = Outcome {
@@ -555,7 +595,7 @@ pub async fn run_look(app: Arc<App>, id: i64) {
   );
 }
 
-async fn prepare_and_answer(app: &Arc<App>, look: &Look, mode: Mode) -> Outcome {
+async fn prepare_and_answer(app: &Arc<App>, look: &Look, mode: Mode, ground: Option<&Ground>) -> Outcome {
   let settings = &app.settings;
   let question = crate::english::question(&settings.gate, &look.question, look.id).await;
   let _registered: Vec<SourceRef> = look
@@ -581,16 +621,15 @@ async fn prepare_and_answer(app: &Arc<App>, look: &Look, mode: Mode) -> Outcome 
   };
   let mut video: Option<(std::path::PathBuf, bool)> = None;
   for (i, source) in look.sources.iter().enumerate() {
-    let (bytes, media, path) =
-      match media::read_source(settings, &app.store, source, &app.settings.root()).await {
-        Ok(v) => v,
-        Err(e) => {
-          return Outcome {
-            error: Some(e),
-            ..Outcome::default()
-          };
-        }
-      };
+    let (bytes, media, path) = match media::read_source(settings, &app.store, source, ground).await {
+      Ok(v) => v,
+      Err(e) => {
+        return Outcome {
+          error: Some(e),
+          ..Outcome::default()
+        };
+      }
+    };
     match mode {
       Mode::Watch => {
         // A path the caller named is never touched; a copy this service wrote in its work folder is its own

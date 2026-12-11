@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 
 use crate::chain::rung_reasons;
 use crate::config::Settings;
-use crate::ground::Ground;
+use crate::ground::{Ground, agent_of};
 
 /// The longest the create route holds a look's answer open (`docs/api.md`, 「Limits」); the call reads the look
 /// again past it.
@@ -156,6 +156,7 @@ fn asked(ground: Option<&Ground>, call: &Value) -> Result<NewLook, String> {
     sources: vec![source_ref(ground, path)?],
     options: asked_options(mode, args, &call["session"]),
     labels: Default::default(),
+    agent: agent_of(call.get("session")),
   })
 }
 

@@ -449,6 +449,7 @@ dependencies = [
  "bmo-eye-client",
  "eye-server",
  "reqwest",
+ "rusqlite",
  "serde_json",
  "tokio",
 ]

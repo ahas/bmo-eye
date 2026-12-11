@@ -8,7 +8,7 @@ use bmo_eye_client::*;
 use clap::{Parser, Subcommand};
 use eye_server::chain;
 use eye_server::config::{Settings, expand};
-use eye_server::ground::Ground;
+use eye_server::ground::{Ground, agent_of};
 use eye_server::pool::NodePool;
 use eye_server::routes::{App, app};
 use eye_server::store::Store;
@@ -263,6 +263,7 @@ async fn command(step: Eye) -> Result<(), String> {
           ..NewOptions::default()
         },
         labels: Default::default(),
+        agent: agent_of(None),
       };
       show(client, look, w.wait, w.json).await
     }
@@ -353,6 +354,7 @@ async fn put(
       },
     },
     labels: Default::default(),
+    agent: agent_of(None),
   };
   show(client, look, p.wait, p.json).await
 }

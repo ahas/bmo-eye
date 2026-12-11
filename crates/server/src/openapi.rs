@@ -43,6 +43,16 @@ const CODES: &[(&str, u16, &str)] = &[
     "the body or query is not the shape the route takes, a mode is unknown, or an option is not the one the mode takes",
   ),
   ("unauthorized", 401, "the bearer token is missing or wrong"),
+  (
+    "ground-unknown",
+    403,
+    "the receiver answered no folder for the agent the look names, so a path source is refused",
+  ),
+  (
+    "path-outside",
+    403,
+    "the path is not beneath the folders answered for the agent the look names",
+  ),
   ("not-found", 404, "no look or upload of that id"),
   ("no-route", 404, "no route answers this method and path"),
   ("too-large", 413, "an upload over the ceiling, or more sources than the route takes"),
@@ -197,7 +207,15 @@ fn routes(generator: &mut SchemaGenerator) -> Vec<Route> {
       parameters: query::<LookQuery>(generator),
       body: Some(json_of::<NewLook>(generator)),
       answers: vec![(201, Some(json_of::<Look>(generator)))],
-      codes: vec!["not-found", "too-large", "unsupported-source", "not-ready", "failed"],
+      codes: vec![
+        "ground-unknown",
+        "path-outside",
+        "not-found",
+        "too-large",
+        "unsupported-source",
+        "not-ready",
+        "failed",
+      ],
     },
     Route {
       method: "get",

@@ -11,7 +11,7 @@ use axum::extract::{Query, Request};
 use axum::http::StatusCode;
 use axum::routing::{any, get};
 use axum::{Json, Router};
-use bmo_eye_client::EyeClient;
+use bmo_eye_client::{EyeClient, Mode, NewLook, NewOptions, SourceRef};
 use eye_server::config::Settings;
 use eye_server::ground::{Ground, OUTSIDE};
 use eye_server::tool::{ground_for, ground_of_call};
@@ -100,7 +100,7 @@ fn word(path: &Path) -> String {
 /// A stand-in receiver answering `GET /acting-ground` as the real one does: `answer` is given the supervisor
 /// the call names, and the receiver hands back its status and body. Every supervisor asked is kept, `None` for
 /// a call naming none.
-async fn receiver_by(
+pub(crate) async fn receiver_by(
   answer: impl Fn(Option<&str>) -> (StatusCode, Value) + Clone + Send + Sync + 'static,
 ) -> (String, Arc<Mutex<Vec<Option<String>>>>) {
   let asked: Arc<Mutex<Vec<Option<String>>>> = Arc::new(Mutex::new(Vec::new()));
@@ -125,7 +125,7 @@ async fn receiver_by(
 }
 
 /// The refusal the receiver answers a call naming no agent.
-fn no_agent() -> (StatusCode, Value) {
+pub(crate) fn no_agent() -> (StatusCode, Value) {
   (
     StatusCode::CONFLICT,
     json!({ "code": "no-agent",
@@ -709,4 +709,171 @@ async fn the_receiver_is_asked_only_where_a_source_is_a_path_on_this_machine() {
 
   assert!(refused.contains("no-agent"), "{refused}");
   assert_eq!(hands.asked.lock().unwrap().last(), Some(&None));
+}
+
+/// A service over a stand-in node, whose receiver answers `agent-a` the folder `a`, `agent-b` the folder `b`,
+/// anyone else as unknown and a call naming no agent as the real one does. Each folder holds a picture.
+struct Looks {
+  service: crate::api::Service,
+  asked: Arc<Mutex<Vec<Option<String>>>>,
+}
+
+impl Looks {
+  fn client(&self) -> EyeClient {
+    EyeClient::new(&self.service.base).with_token(&self.service.token)
+  }
+
+  fn picture(&self, folder: &str) -> String {
+    word(&self.service.dir.join(folder).join("pic.png"))
+  }
+
+  fn look(&self, agent: Option<&str>, source: SourceRef) -> NewLook {
+    NewLook {
+      mode: Mode::See,
+      question: "What is shown?".into(),
+      sources: vec![source],
+      options: NewOptions::default(),
+      labels: Default::default(),
+      agent: agent.map(str::to_owned),
+    }
+  }
+
+  fn path(&self, agent: Option<&str>, path: String) -> NewLook {
+    self.look(agent, SourceRef::Path { path })
+  }
+}
+
+async fn looks() -> Looks {
+  let service = crate::api::service_with(vec![("stand-in", crate::api::counting())], None).await;
+  let (a, b) = (service.dir.join("a"), service.dir.join("b"));
+
+  for folder in [&a, &b] {
+    std::fs::create_dir_all(folder).unwrap();
+    std::fs::write(folder.join("pic.png"), crate::api::png()).unwrap();
+  }
+
+  let (a_folder, b_folder) = (word(&a), word(&b));
+  let (address, asked) = receiver_by(move |supervisor| match supervisor {
+    None => no_agent(),
+    Some("agent-a") => (StatusCode::OK, json!({ "subject": "user:1", "folders": [a_folder] })),
+    Some("agent-b") => (StatusCode::OK, json!({ "subject": "unit:5", "folders": [b_folder] })),
+    Some(other) => (
+      StatusCode::NOT_FOUND,
+      json!({ "code": "unknown-supervisor", "error": format!("the agency registers no supervisor {other}") }),
+    ),
+  })
+  .await;
+
+  // The service reads the receiver afresh for every look, so the file the harness wrote is put over.
+  std::fs::write(
+    service.dir.parent().unwrap().join("env/receiver.env"),
+    format!("RECEIVER_ADDRESS={address}\nRECEIVER_TOKEN=a-token\n"),
+  )
+  .unwrap();
+
+  Looks { service, asked }
+}
+
+#[tokio::test]
+async fn a_look_opens_a_path_only_beneath_the_folders_answered_for_the_agent_it_is_made_for() {
+  let looks = looks().await;
+  let client = looks.client();
+
+  // Each agent reaches its own folder, and the look keeps the subject the receiver answered.
+  let own = client.create(&looks.path(Some("agent-a"), looks.picture("a")), 10_000).await.unwrap();
+
+  assert_eq!(own.state, "done", "{:?}", own.error);
+  assert_eq!(own.subject.as_deref(), Some("user:1"));
+  assert_eq!(own.sources[0].path.as_deref(), Some(looks.picture("a").as_str()));
+  assert_eq!(client.look(own.id).await.unwrap().subject.as_deref(), Some("user:1"));
+
+  let unit = client.create(&looks.path(Some("agent-b"), looks.picture("b")), 10_000).await.unwrap();
+
+  assert_eq!(unit.state, "done", "{:?}", unit.error);
+  assert_eq!(unit.subject.as_deref(), Some("unit:5"));
+
+  // Neither reaches the other's folder, whether the file stands or not, and no look is made of it.
+  for (agent, path) in [
+    ("agent-a", looks.picture("b")),
+    ("agent-b", looks.picture("a")),
+    ("agent-a", word(&looks.service.dir.join("b/absent.png"))),
+    ("agent-a", word(&looks.service.dir.join("a/../b/pic.png"))),
+  ] {
+    let refused = client.create(&looks.path(Some(agent), path.clone()), 0).await.unwrap_err();
+
+    assert!(refused.starts_with("403") && refused.contains(OUTSIDE), "{agent} {path}: {refused}");
+  }
+
+  // A link laid inside a folder leads nowhere out of it.
+  let link = looks.service.dir.join("a/link.png");
+
+  std::os::unix::fs::symlink(looks.picture("b"), &link).unwrap();
+
+  let refused = client.create(&looks.path(Some("agent-a"), word(&link)), 0).await.unwrap_err();
+
+  assert!(refused.contains(OUTSIDE), "{refused}");
+  assert_eq!(client.looks(50).await.unwrap().items.len(), 2, "a refused path made no look");
+}
+
+#[tokio::test]
+async fn a_look_naming_no_agent_or_an_unknown_one_reaches_no_path_and_the_receivers_word_stands() {
+  let looks = looks().await;
+  let client = looks.client();
+
+  let none = client.create(&looks.path(None, looks.picture("a")), 0).await.unwrap_err();
+
+  assert!(
+    none.starts_with("403") && none.contains("ground-unknown") && none.contains("no-agent"),
+    "{none}"
+  );
+
+  let stranger = client.create(&looks.path(Some("stranger"), looks.picture("a")), 0).await.unwrap_err();
+
+  assert!(
+    stranger.starts_with("403")
+      && stranger.contains("ground-unknown")
+      && stranger.contains("unknown-supervisor"),
+    "{stranger}"
+  );
+  assert_eq!(*looks.asked.lock().unwrap(), [None, Some("stranger".to_owned())]);
+  assert!(client.looks(50).await.unwrap().items.is_empty());
+
+  // A path that is not absolute is a source the service takes no word of.
+  let relative = client.create(&looks.path(Some("agent-a"), "a/pic.png".into()), 0).await.unwrap_err();
+
+  assert!(relative.starts_with("422") && relative.contains("unsupported-source"), "{relative}");
+}
+
+#[tokio::test]
+async fn addresses_and_uploads_are_answered_with_no_agent_and_ask_the_receiver_nothing() {
+  let looks = looks().await;
+  let client = looks.client();
+  let upload = client.upload(crate::api::png(), "image/png").await.unwrap();
+
+  let uploaded = client
+    .create(
+      &looks.look(
+        None,
+        SourceRef::Upload {
+          upload_id: upload.id,
+        },
+      ),
+      10_000,
+    )
+    .await
+    .unwrap();
+
+  assert_eq!(uploaded.state, "done", "{:?}", uploaded.error);
+  assert_eq!(uploaded.subject, None);
+
+  let address = SourceRef::Url {
+    url: "https://example.invalid/a.png".into(),
+  };
+  let addressed = client.create(&looks.look(None, address), 0).await.unwrap();
+
+  assert_eq!(addressed.subject, None);
+  assert!(
+    looks.asked.lock().unwrap().is_empty(),
+    "no look of an address or an upload asked the receiver"
+  );
 }
