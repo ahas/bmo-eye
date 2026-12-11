@@ -97,7 +97,7 @@ where its bytes are a video file; a YouTube link and any other video page addres
 downloaded on the node with `yt-dlp` (`docs/modes.md`, 「watch: video」).
 
 **A source is judged where it is named**, by the hand naming it and before any look is made. A source that is an
-`https` or `http` address, or a video page, the server fetches and it opens no folder, so a call naming only
+`https` address, or a video page, the server fetches and it opens no folder, so a call naming only
 such addresses is answered with no ground of the caller's and asks the receiver nothing. A source that is a path
 on this machine reaches the folders that are the account the call acts as's own and nothing else, and whose
 folders those are the receiver answers for the account the call acts as (bmo-receiver's `docs/room-files.md`,
@@ -105,8 +105,8 @@ folders those are the receiver answers for the account the call acts as (bmo-rec
 kept files, the pictures and the outbox of every room it stands in. No hand keeps the machine whole by an identity or a marker
 of its own: neither the administrator's account, nor a run the job runner holds, nor a step of the command run
 outside an agent's turn has a path opened by its own. The turn's agent is named by the run a resident program's
-place says is going, else by the record's variables, and a hand naming neither agent nor account is answered for
-no supervisor, the account the receiver stands the deployment's own hand under. A path beyond the caller's
+place says is going, else by the record's variables, and a hand naming no agent is asked of the receiver without a
+supervisor and refused by its `no-agent` answer, so a path it names opens no folder. A path beyond the caller's
 ground is refused with one sentence, `path-outside: the path is not one of the caller's own`, which says nothing
 of the file it refused: a path that stands, one that does not, and one that runs out of the caller's own folder
 through a link are answered alike. The word is resolved to the place it stands for before it is judged, so the

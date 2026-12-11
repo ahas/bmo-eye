@@ -292,10 +292,14 @@ async fn acting_ground(address: &str, token: &str, agent: Option<&str>) -> Resul
     return Ok(answered);
   }
 
-  let reason = answered
+  let sentence = answered
     .get("error")
     .and_then(Value::as_str)
     .unwrap_or_else(|| answered.as_str().unwrap_or("no sentence"));
+  let reason = match answered.get("code").and_then(Value::as_str) {
+    Some(code) => format!("{code}: {sentence}"),
+    None => sentence.to_string(),
+  };
 
   Err(format!("ground-unknown: the receiver answered {status}: {reason}"))
 }

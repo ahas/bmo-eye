@@ -128,7 +128,8 @@ async fn receiver_by(
 fn no_agent() -> (StatusCode, Value) {
   (
     StatusCode::CONFLICT,
-    json!({ "error": "no-agent: a call naming no agent acts as no account" }),
+    json!({ "code": "no-agent",
+            "error": "a call naming no agent acts as no account; call it from an agent's own turn" }),
   )
 }
 
@@ -582,7 +583,8 @@ async fn hands(name: &str) -> Hands {
     ),
     Some(other) => (
       StatusCode::NOT_FOUND,
-      json!({ "error": format!("unknown-supervisor: the agency registers no supervisor {other}") }),
+      json!({ "code": "unknown-supervisor",
+              "error": format!("the agency registers no supervisor {other}") }),
     ),
   })
   .await;
