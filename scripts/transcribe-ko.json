@@ -91,5 +91,6 @@
  ],
  "correction.misread_example": "동바리 as 동바라, 거푸집 as 거푸질",
  "correction.function_examples": "대해, 통해, 위해, 비해 and 따라",
- "correction.json_example": "a page line \"동바라 설치 후 점검\" gives {\"corrections\": [{\"from\": \"동바라 설치\", \"to\": \"동바리 설치\", \"why\": \"동바라 is a misreading of the listed term 동바리\"}]}: the same words and spaces, one syllable changed."
+ "correction.json_example": "a page line \"동바라 설치 후 점검\" gives {\"corrections\": [{\"from\": \"동바라 설치\", \"to\": \"동바리 설치\", \"why\": \"동바라 is a misreading of the listed term 동바리\"}]}: the same words and spaces, one syllable changed.",
+ "page.retry": "같은 노드와 모델로는 이 쪽을 다시 묻지 않는다. 노드나 모델이 바뀌면 다음 읽기에서 다시 읽는다."
 }

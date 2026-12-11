@@ -116,7 +116,10 @@ ways, in order: two parts at the settled turn; the whole page in one call; the w
 the ink offered (a sideways page's other quarter turn, else the half turn); four overlapping strips; and,
 only under `--allow-hosted`, the whole page by the hosted backend. A way follows another only where the
 earlier one gave no answer, an answer that is a loop, or an answer cut at its token room; a cut answer is
-kept as the reading only when no way reads the page whole, and the record says it is truncated. A part
+kept as the reading only when no way reads the page whole, and the record says it is truncated.
+A page every way failed on is stamped with the engines it was asked of (the nodes that answered the probe and the
+model file each serves, and whether the hosted way was allowed); a later read asks it again only when those
+engines are not the same, or with `--retry-unread`, and the Markdown says so. A part
 that is a loop ends its way at once, since the page is then a loop. The page record keeps `ways`: for each way tried the
 turn, the calls, characters, tokens, how it ended and its verdict. A page left unread names them all.
 
@@ -260,3 +263,13 @@ Nodes n3 to n6, engine Strata strata-q4-lite-serve-0, model file `Qwen4-35B-A3B-
 - Planted wrong words (a page of a scaffold plan) on the nodes: 비해 to 비계 and 위범성 to 위험성 were mended
   with the mark, "작년에 비해" was left, and 경품 was not mended to 갱폼 because the node proposed 중량물,
   which the two-syllable rule refuses.
+
+A whole run over a stand-in of the owner's PC (31 documents, 301 pages, jake hub stood in by a local server that runs
+the same PowerShell commands) on commit 190071c, nodes n3 to n6, Strata strata-q4-lite-serve-0, model file
+`Qwen4-35B-A3B-Compact-abliterated-mlfix.strata`, two documents at a time: every document got its Markdown
+beside it (31 of 31, 6 of them naming unread pages), 259 pages were answered in one start and killed at 36;
+the start after the kill asked 223 pages and none of the 36 (259 lines in the log, no page twice). The second
+start took 2.7 hours for 223 pages with 601 engine calls, 28 pages read twice, 17 by another way, 6 unread,
+381 corrections applied and 422 refused. The hosted way was asked on the unread pages and answered HTTP 402 (the
+account could afford 934 tokens of the 4,096 asked), which the Markdown of those pages names. A correction
+that replaces a listed term with another listed term (설치 for 해체) is refused since this run.

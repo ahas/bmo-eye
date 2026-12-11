@@ -1675,9 +1675,11 @@ def pages_already_read(path: Path, row: dict, options: argparse.Namespace) -> di
         return {}
     pictured = {page["n"] for page in row.get("page") or [] if (page.get("images") or 0) > 0}
     # A text page a picture lies on is held only once its marks were asked, as the reading today does.
+    # A page every way failed on is asked again only where the engines are not the ones that failed on it.
+    same_engines = not getattr(options, "retry_unread", False) and getattr(options, "engine_key", None)
     return {page["n"]: page for page in record.get("pages") or []
-            if page.get("error") is None and not (page.get("method") == "pdftotext" and page["n"] in pictured
-                                                   and "marks" not in page)}
+            if (page.get("error") is None or (same_engines and page.get("unread_with") == options.engine_key))
+            and not (page.get("method") == "pdftotext" and page["n"] in pictured and "marks" not in page)}
 
 
 def share_record(base: dict, row: dict) -> dict:
@@ -1764,7 +1766,8 @@ def read_document(row: dict, pool: BackendPool | None, options: argparse.Namespa
             try:
                 keep(read_page_as_picture(row, page, source, work, pool, options))
             except ReadError as exc:
-                keep({"n": page["n"], "method": "engine", "text": "", "markers": {}, "error": str(exc)})
+                keep({"n": page["n"], "method": "engine", "text": "", "markers": {}, "error": str(exc),
+                      "unread_with": getattr(options, "engine_key", None)})
             except Exception as exc:  # one page must not cost the run its other pages
                 keep({"n": page["n"], "method": "engine", "text": "", "markers": {},
                       "error": f"{type(exc).__name__}: {exc}"})
@@ -1831,12 +1834,15 @@ MARK_LABEL = re.compile(r"^\W|\W+$")
 HANGUL_WORD = re.compile(f"(?:{HANGUL.pattern}){{2,}}")
 
 
+CORRECTION_RULES = "rules-2"
+
+
 def load_terms(path: Path) -> tuple[list[str], str]:
-    """The term list and the sha256 of its file, which tells a page it was corrected with this very list."""
+    """The term list and a sha256 of its file and the rules, which tells a page it was corrected with this very list."""
     raw = path.read_bytes()
     terms = [line.strip() for line in raw.decode("utf-8").splitlines()
              if line.strip() and not line.startswith("#") and len(line.strip()) >= 2]
-    return terms, hashlib.sha256(raw).hexdigest()
+    return terms, hashlib.sha256(raw + CORRECTION_RULES.encode()).hexdigest()
 
 
 def parse_corrections(answer: str) -> list[dict]:
@@ -1877,6 +1883,8 @@ def refusal_of(item: dict, text: str, doc_text: str, terms: list[str]) -> str | 
     removed, added = changed_span(old, new)
     if max(len(removed), len(added)) > CHANGED_SYLLABLES:
         return f"the change is more than {CHANGED_SYLLABLES} syllables"
+    if len(removed) > 1 and removed in terms:
+        return f"the syllables it replaces, {removed}, are a listed term themselves"
     if re.search(r"[0-9A-Za-z]", removed + added) or re.findall(r"\d+", old) != re.findall(r"\d+", new):
         return "the change touches a digit or a Latin letter"
     fresh = [word for word in WORD.findall(new) if word not in WORD.findall(old)]
@@ -2042,7 +2050,10 @@ def ways_line(page: dict) -> str:
         label = say(f"way.{entry['way']}")
         if entry.get("kind") == "hosted":
             label = say("way.hosted", label=label)
-        said.append(say("way.entry", label=label, angle=entry["angle"], verdict=say(f"verdict.{entry['verdict']}")))
+        verdict = say(f"verdict.{entry['verdict']}")
+        if entry["verdict"] == "no answer" and entry.get("reason"):
+            verdict += f" ({str(entry['reason'])[:160]})"
+        said.append(say("way.entry", label=label, angle=entry["angle"], verdict=verdict))
     return ", ".join(said)
 
 
@@ -2053,6 +2064,8 @@ def page_body(page: dict, converted: bool) -> str:
         lines.append(say("page.unreadable", reason=reason_of_page(page)))
         if page.get("ways"):
             lines.append(say("page.tried", ways=ways_line(page)))
+        if page.get("unread_with"):
+            lines.append(say("page.retry"))
         return "\n".join(lines)
     if page.get("method") == "pdftotext":
         how = say("how.converted" if converted else "how.text")
@@ -2519,6 +2532,13 @@ def open_engines(args: argparse.Namespace, needed: bool) -> tuple[BackendPool | 
     return (BackendPool(backends) if (backends or checked) else None), checked, notes
 
 
+def engine_key(checked: dict, hosted: bool) -> str | None:
+    """Which engines a page was asked of: the nodes that answered the probe with the model file each serves."""
+    served = sorted(f"{name}={info.get('model_file') or info.get('model')}" for name, info in checked.items()
+                    if info.get("probe") == "ok")
+    return hashlib.sha256(json.dumps([served, hosted]).encode()).hexdigest()[:16] if served else None
+
+
 def pick_rows(args: argparse.Namespace, manifest: Path) -> list[dict]:
     rows = list(load_manifest(manifest).values())
     if args.only:
@@ -2576,6 +2596,7 @@ def read_documents(args: argparse.Namespace, after=None) -> int:
         print("no engine answers, and pages need one: only the text layers will be read", file=sys.stderr)
 
     pool, checked, _ = open_engines(args, bool(engine_pages or pictured or getattr(args, "engine_needed", False)))
+    args.engine_key = engine_key(checked, args.allow_hosted)
     Path(args.pages).mkdir(parents=True, exist_ok=True)
     log = open(out / "read.log", "a", encoding="utf-8")
     started = time.time()
@@ -2855,6 +2876,8 @@ def cmd_run(args: argparse.Namespace) -> int:
 def add_read_options(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--jobs", type=int, default=min(8, (os.cpu_count() or 4)), help="documents at a time")
     parser.add_argument("--force", action="store_true", help="read every page again, keeping no earlier answer")
+    parser.add_argument("--retry-unread", action="store_true",
+                        help="ask again the pages every way failed on, though the engines are the same ones")
     parser.add_argument("--settings", default=DEFAULT_SETTINGS, help="the settings naming the engine nodes")
     parser.add_argument("--node", default="", help="only these nodes, by name, comma separated")
     parser.add_argument("--allow-hosted", action="store_true",
