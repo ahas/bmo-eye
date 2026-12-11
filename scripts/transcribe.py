@@ -493,7 +493,7 @@ def walk_documents(root: Path, include: str | None) -> list[Path]:
     for dirpath, dirnames, filenames in os.walk(root):
         dirnames[:] = sorted(name for name in dirnames if not name.startswith("."))
         for name in sorted(filenames):
-            if name.startswith("."):
+            if name.startswith((".", "~$")):
                 continue
             path = Path(dirpath) / name
             if not path.is_file():
@@ -1452,6 +1452,11 @@ def read_in_parts(pool: BackendPool, shown: Path, work: Path, options: argparse.
             exc.calls += reading["calls"]
             raise
         answer.update(calls=1, parts=1, sent_px=sent_px)
+        if rambles(answer["text"], answer["output_tokens"]):
+            # A part that is a loop makes the page a loop; the other parts are not asked.
+            merge_reading(reading, answer)
+            reading.update(text=answer["text"], output_tokens=answer["output_tokens"])
+            return reading
         if answer["finish"] == "length" and depth > 0:
             # The part outgrew its room: it is read in two, and the cut answer's tokens are kept apart
             # so the judgement of the words rests on the calls that wrote them.
@@ -1601,8 +1606,13 @@ def read_page_as_picture(row: dict, page: dict, source: Path, work: Path, pool: 
         return found is not None and bool(found[1]["text"].strip()) and not rambles(
             found[1]["text"], found[1]["output_tokens"])
 
-    if not stands(first):
-        # The first way gave no page: each other way is tried, and the page is left unread only when all fail.
+    def complete(found: tuple[int, Reading] | None) -> bool:
+        return stands(found) and found[1]["finish"] != "length"
+
+    if not complete(first):
+        # The first way gave no whole page: each other way is tried, and the page is left unread only when all
+        # fail. An answer cut at its room is kept as the reading only when no way reads the page whole.
+        fallback = (first, how) if stands(first) else None
         angle = first[0] if first is not None else settled
         steps = [(angle, "parts2", "local"), (angle, "whole", "local")]
         steps += [(alternate, "whole", "local") for alternate in alternate_angles(rotation, angle)]
@@ -1616,11 +1626,16 @@ def read_page_as_picture(row: dict, page: dict, source: Path, work: Path, pool: 
                 continue
             tried.add(step)
             found = attempt(*step)
-            if stands(found):
-                first, how = found, f"{how}+{step[1]}" + ("" if step[0] == angle else f"@{step[0]}")
+            if not stands(found):
+                continue
+            label = f"{how}+{step[1]}" + ("" if step[0] == angle else f"@{step[0]}")
+            if complete(found):
+                first, how = found, label
                 break
+            if fallback is None or len(found[1]["text"]) > len(fallback[0][1]["text"]):
+                fallback = (found, label)
         else:
-            first = None
+            first, how = fallback if fallback is not None else (None, how)
 
     record["turns_read"] = len(turned)
     if not stands(first):
@@ -1799,9 +1814,9 @@ Words that appear two or more times on the other pages of this document: {words}
 Rules:
 - "from" is copied from the page exactly as it is written, and includes the neighbouring word or two that show the case. Never give a bare word that could stand correctly elsewhere on the page.
 - "to" differs from "from" only in the misread syllables: keep every space and every other letter as written. Change at most two syllables of the phrase. Never change a number, a date, a Latin letter, a person's name or a mark such as {mark}.
-- A listed term may be misread as a word that looks or sounds alike (for example 동바리 as 동바라, 거푸집 as 거푸질). Propose a correction only when the page's own words make the misreading plain.
+- A listed term may be misread as a word that looks or sounds alike (for example 동바리 as 동바라, 거푸집 as 거푸질). Propose a correction only when the page's own words make the misreading plain, and then choose the term that differs from the misread word in the fewest syllables (a term that sounds or looks nearly the same), never a different term that merely fits the topic.
 - Leave a word alone when it is a real word that fits its place in its sentence. Everyday Korean function words such as 대해, 통해, 위해, 비해 and 따라 are usually correct: "{kept}" is correct Korean, while a word of the same shape in front of a work that is installed or taken down is a misread term.
-- Answer with JSON only: {{"corrections": [{{"from": "...", "to": "...", "why": "..."}}]}}, or {{"corrections": []}} when nothing needs correcting.
+- Answer with JSON only: {{"corrections": [{{"from": "...", "to": "...", "why": "..."}}]}}, or {{"corrections": []}} when nothing needs correcting. For instance, a page line "동바라 설치 후 점검" gives {{"corrections": [{{"from": "동바라 설치", "to": "동바리 설치", "why": "동바라 is a misreading of the listed term 동바리"}}]}}: the same words and spaces, one syllable changed.
 
 Page:
 <<<
@@ -1809,6 +1824,9 @@ Page:
 >>>"""
 
 WORD = re.compile(f"(?:{LETTER.pattern})+")
+# Everyday words that look like a misread term but stand correctly after a particle ("에 비해", "을 통해").
+FUNCTION_WORDS = ("비해", "대해", "통해", "위해", "따라", "의해", "관해", "대한", "위한", "통한", "따른", "의한")
+AFTER_PARTICLE = re.compile(r"(?:에서|에게|에|을|를|으로|로|과|와|의|도|만)\s*$")
 MARK_LABEL = re.compile(r"^\W|\W+$")
 HANGUL_WORD = re.compile(f"(?:{HANGUL.pattern}){{2,}}")
 
@@ -1864,6 +1882,11 @@ def refusal_of(item: dict, text: str, doc_text: str, terms: list[str]) -> str | 
     fresh = [word for word in WORD.findall(new) if word not in WORD.findall(old)]
     if not fresh:
         return "no word is changed"
+    for word in (word for word in WORD.findall(old) if word in FUNCTION_WORDS and word not in WORD.findall(new)):
+        for hit in re.finditer(re.escape(old), text):
+            before = text[:hit.start()] + old[:old.index(word)]
+            if AFTER_PARTICLE.search(before):
+                return f"{word} stands after a particle on the page, as the everyday word it is"
     elsewhere = doc_text.replace(old, "\0")
     for word in fresh:
         if not any(term in word for term in terms) and word not in elsewhere:

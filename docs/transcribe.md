@@ -115,7 +115,9 @@ A page that no page came out of is read another way, and only a page every way f
 ways, in order: two parts at the settled turn; the whole page in one call; the whole page at the other turn
 the ink offered (a sideways page's other quarter turn, else the half turn); four overlapping strips; and,
 only under `--allow-hosted`, the whole page by the hosted backend. A way follows another only where the
-earlier one gave no answer or an answer that is a loop. The page record keeps `ways`: for each way tried the
+earlier one gave no answer, an answer that is a loop, or an answer cut at its token room; a cut answer is
+kept as the reading only when no way reads the page whole, and the record says it is truncated. A part
+that is a loop ends its way at once, since the page is then a loop. The page record keeps `ways`: for each way tried the
 turn, the calls, characters, tokens, how it ended and its verdict. A page left unread names them all.
 
 ### What a page's answer carries
@@ -176,8 +178,10 @@ of the work plan and the risk-work list, and the work, equipment and safety term
 document), and the words that stand two or more times on the document's other pages. The node answers a
 list of `{from, to, why}`; the page's text is never sent back whole. A proposal is applied only when
 `from` stands on the page as written, touches no mark, changes at most two syllables and no digit or Latin
-letter, and the new word either contains a listed term or is written elsewhere in the same document.
-Anything else is refused with the condition it failed.
+letter, the new word either contains a listed term or is written elsewhere in the same document, and an
+everyday word such as 비해 or 대해 that stands after a particle on the page ("에 비해") is left as it is: a
+node asked to choose between the two lines picked the misread one both ways round, so that is held by a rule
+and not by the node. Anything else is refused with the condition it failed.
 
 A corrected place reads `new⟨보정: as first read⟩`. The record keeps the engine's `text` untouched and adds
 `corrected`, the applied `corrections` with their reasons and the `refused` with the condition each failed;
