@@ -272,4 +272,5 @@ the start after the kill asked 223 pages and none of the 36 (259 lines in the lo
 start took 2.7 hours for 223 pages with 601 engine calls, 28 pages read twice, 17 by another way, 6 unread,
 381 corrections applied and 422 refused. The hosted way was asked on the unread pages and answered HTTP 402 (the
 account could afford 934 tokens of the 4,096 asked), which the Markdown of those pages names. A correction
-that replaces a listed term with another listed term (설치 for 해체) is refused since this run.
+that replaces a listed term, whole or by its changed syllables, with anything else (설치 for 해체, 인상 for 해체) is refused,
+whatever the length of the change.

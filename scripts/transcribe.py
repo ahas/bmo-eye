@@ -1834,7 +1834,7 @@ MARK_LABEL = re.compile(r"^\W|\W+$")
 HANGUL_WORD = re.compile(f"(?:{HANGUL.pattern}){{2,}}")
 
 
-CORRECTION_RULES = "rules-2"
+CORRECTION_RULES = "rules-3"
 
 
 def load_terms(path: Path) -> tuple[list[str], str]:
@@ -1883,8 +1883,10 @@ def refusal_of(item: dict, text: str, doc_text: str, terms: list[str]) -> str | 
     removed, added = changed_span(old, new)
     if max(len(removed), len(added)) > CHANGED_SYLLABLES:
         return f"the change is more than {CHANGED_SYLLABLES} syllables"
-    if len(removed) > 1 and removed in terms:
-        return f"the syllables it replaces, {removed}, are a listed term themselves"
+    replaced = [word for word in WORD.findall(old) if word not in WORD.findall(new)]
+    for word in [removed] + replaced:
+        if word in terms:
+            return f"{word}, which it replaces, is a listed term itself"
     if re.search(r"[0-9A-Za-z]", removed + added) or re.findall(r"\d+", old) != re.findall(r"\d+", new):
         return "the change touches a digit or a Latin letter"
     fresh = [word for word in WORD.findall(new) if word not in WORD.findall(old)]
