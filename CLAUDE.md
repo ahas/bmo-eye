@@ -20,8 +20,8 @@ Archive documents and reports for the owner are written in Korean; the documents
 - The server is written in Rust and holds no model, no weight and no card. Pictures are read by the local
   engine nodes the settings name (`docs/engines.md`); nothing of this unit is installed as a model on a node.
 - The local engine nodes are reached at the addresses the settings' `[local]` section lists, none by default,
-  each with the key file the settings name for it. Their API is OpenAI's chat completions; a picture is an `image_url`
-  part and thinking is always off.
+  each with the key file the settings name for it, and `images = true` where its `/health` leaves out the vision it
+  carries. Their API is OpenAI's chat completions; a picture is an `image_url` part and thinking is always off.
 - The speech node is reached through the jake hub's control API (`POST <hub>/exec?agent=<speech.agent>`, bearer token
   in `~/.local/share/jake/hub.env`, SSE output) for a video's speech; there is no direct ssh. The speech paths
   are the node account's own, under its home.

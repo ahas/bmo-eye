@@ -21,6 +21,11 @@ type Received = Arc<Mutex<Vec<Value>>>;
 /// A stand-in for one chat backend, a local engine node or OpenRouter: it says it reads pictures, answers every
 /// chat with what `reply` makes of it, and keeps every request.
 async fn stand_in(reply: Reply) -> (String, Received) {
+  stand_in_reporting(reply, true).await
+}
+
+/// A stand-in node whose `/health` says whether it reads pictures as `images` has it.
+async fn stand_in_reporting(reply: Reply, images: bool) -> (String, Received) {
   let received: Received = Arc::default();
   let kept = received.clone();
   let chat = post(move |Json(body): Json<Value>| {
@@ -29,7 +34,10 @@ async fn stand_in(reply: Reply) -> (String, Received) {
     async move { Json(answer) }
   });
   let router = Router::new()
-    .route("/health", get(|| async { Json(serde_json::json!({"status": "ok", "images": true})) }))
+    .route(
+      "/health",
+      get(move || async move { Json(serde_json::json!({"status": "ok", "images": images})) }),
+    )
     .route("/v1/chat/completions", chat.clone())
     .route("/chat/completions", chat);
   let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -130,7 +138,7 @@ pub(crate) async fn service_with(nodes: Vec<(&str, Reply)>, openrouter: Option<R
 /// A service over one stand-in local node, with the ffmpeg program the look runs set to the one named.
 pub(crate) async fn service_running(reply: Reply, ffmpeg: &str) -> Service {
   let (address, _) = stand_in(reply).await;
-  service_built(vec![("stand-in".to_string(), address)], None, None, None, Some(ffmpeg)).await
+  service_built(vec![node("stand-in", address, false)], None, None, Some(ffmpeg)).await
 }
 
 /// A service whose one node is set up at an address nothing answers on.
@@ -149,13 +157,29 @@ async fn service_on(
   silent_node: Option<String>,
   gate: Option<String>,
 ) -> Service {
-  service_built(nodes, openrouter, silent_node, gate, None).await
+  let mut named: Vec<eye_server::config::Node> =
+    nodes.into_iter().map(|(name, address)| node(&name, address, false)).collect();
+  if let Some(address) = silent_node {
+    named.push(node("silent", address, false));
+  }
+  service_built(named, openrouter, gate, None).await
 }
 
+/// A local node's settings, the way a stand-in answers on `address`.
+fn node(name: &str, address: String, images: bool) -> eye_server::config::Node {
+  eye_server::config::Node {
+    name: name.into(),
+    address,
+    model: "qwen3.8-flash-next-iq3_s".into(),
+    key_file: "/dev/null".into(),
+    images,
+  }
+}
+
+/// A service over the local nodes' settings as given.
 async fn service_built(
-  nodes: Vec<(String, String)>,
+  nodes: Vec<eye_server::config::Node>,
   openrouter: Option<Reply>,
-  silent_node: Option<String>,
   gate: Option<String>,
   ffmpeg: Option<&str>,
 ) -> Service {
@@ -188,23 +212,7 @@ async fn service_built(
   if let Some(program) = ffmpeg {
     settings.media.ffmpeg = program.to_string();
   }
-  settings.local.nodes = Vec::new();
-  for (name, address) in nodes {
-    settings.local.nodes.push(eye_server::config::Node {
-      name,
-      address,
-      model: "qwen3.8-flash-next-iq3_s".into(),
-      key_file: "/dev/null".into(),
-    });
-  }
-  if let Some(address) = silent_node {
-    settings.local.nodes.push(eye_server::config::Node {
-      name: "silent".into(),
-      address,
-      model: "qwen3.8-flash-next-iq3_s".into(),
-      key_file: "/dev/null".into(),
-    });
-  }
+  settings.local.nodes = nodes;
   settings.hosted.openrouter.enabled = openrouter.is_some();
   let openrouter = match openrouter {
     Some(reply) => {
@@ -678,6 +686,46 @@ async fn the_modes_answer_the_chain_that_stands() {
   assert_eq!(see.chain[0].state, "ready");
   assert_eq!(see.chain.last().unwrap().name, "caller");
   let _ = std::fs::remove_dir_all(dir);
+}
+
+/// The first local rung of the `see` chain of a service over one node whose health answers `health_images`
+/// (`None` where nothing answers) and whose settings say `images`.
+async fn local_rung_of_node(health_images: Option<bool>, images: bool) -> ChainRung {
+  let address = match health_images {
+    Some(reports) => stand_in_reporting(counting(), reports).await.0,
+    None => {
+      let unused = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+      let address = unused.local_addr().unwrap().to_string();
+      drop(unused);
+      address
+    }
+  };
+  let service = service_built(vec![node("n", address, images)], None, None, None).await;
+  let client = EyeClient::new(&service.base).with_token(&service.token);
+  let modes = client.modes().await.unwrap();
+  let see = modes.into_iter().find(|m| m.mode == "see").unwrap();
+  let _ = std::fs::remove_dir_all(&service.dir);
+  see.chain.into_iter().next().unwrap()
+}
+
+#[tokio::test]
+async fn a_node_whose_health_says_no_pictures_stands_where_its_settings_say_it_reads_them() {
+  let rung = local_rung_of_node(Some(false), true).await;
+  assert_eq!(rung.state, "ready", "{rung:?}");
+  assert!(rung.reason.is_none(), "{rung:?}");
+}
+
+#[tokio::test]
+async fn a_node_whose_health_says_no_pictures_is_down_where_its_settings_do_not_say_otherwise() {
+  let rung = local_rung_of_node(Some(false), false).await;
+  assert_eq!(rung.state, "down", "{rung:?}");
+  assert_eq!(rung.reason.as_deref(), Some("the node reads no pictures"));
+}
+
+#[tokio::test]
+async fn a_node_nothing_answers_for_is_down_though_its_settings_say_it_reads_pictures() {
+  let rung = local_rung_of_node(None, true).await;
+  assert_eq!(rung.state, "down", "{rung:?}");
 }
 
 /// The store's upload folder made unreadable, so the store cannot be read again.

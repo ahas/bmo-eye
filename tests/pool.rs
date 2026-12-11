@@ -13,6 +13,7 @@ fn local(name: &str) -> Rung {
     address: "127.0.0.1:1".into(),
     model: "m".into(),
     key_file: "/dev/null".into(),
+    images: false,
   }
 }
 

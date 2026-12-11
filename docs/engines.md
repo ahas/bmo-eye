@@ -12,10 +12,12 @@ name it carries and the `key_file` holding its key. The service sends each look 
 answers as many looks at once as there are nodes, the rest waiting their turn (`docs/modes.md`). No node is
 named by default: with the list empty, every look starts at the hosted backends.
 
-A node answers OpenAI's `/v1/chat/completions` with a vision-language model and its projector loaded — a
-llama.cpp-compatible engine over a GGUF build of the Qwen3.8-Flash-Next family and its `mmproj` file is
-what this unit was measured against — and its `/health` answers `images: true` while its picture reader is
-configured. A node that reads no pictures is shown as down in the chain report.
+A node answers OpenAI's `/v1/chat/completions` with a vision-language model and its picture reader loaded
+— the lab's nodes run upstream Strata's `strata-q4-lite` engine over a Qwen4-35B-A3B build with its
+`--vision` file — and its `/health` answers `images: true` while its picture reader is configured. A node
+whose health answer leaves that out, as Strata Control's does for the q4-lite engine, is marked in its
+`[local]` entry with `images = true`: the chain then counts it as reading pictures. The mark never stands
+for a node that answers no health at all. A node that reads no pictures is shown as down in the chain report.
 
 The engine's picture reader in the measured set runs on the node's CPU with 300 tokens per picture and
 eight threads, the projector beside the weights.

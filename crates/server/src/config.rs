@@ -34,12 +34,16 @@ pub struct Local {
 }
 
 /// One local engine node: its name, where it answers, the key it takes, and the model name it carries.
+/// `images` says the node reads pictures though its `/health` does not say so, as an engine whose health
+/// answer leaves out the vision it carries.
 #[derive(Debug, Clone, Deserialize)]
 pub struct Node {
   pub name: String,
   pub address: String,
   pub model: String,
   pub key_file: String,
+  #[serde(default)]
+  pub images: bool,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]

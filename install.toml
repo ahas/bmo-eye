@@ -51,7 +51,8 @@ optional = true
 
 # The settings, eye/settings.toml, linked into the release. The service mints its own token beside its store. No
 # local engine node is named, so a look goes to the hosted fallback until the operator lists the nodes under
-# [local]. A video's speech is read on a jake hub node prepared with the whisper environment of scripts/whisper.py;
+# [local]. A node whose /health leaves out `images: true` while it reads pictures carries `images = true`
+# in its entry. A video's speech is read on a jake hub node prepared with the whisper environment of scripts/whisper.py;
 # none is prepared by the install, so speech stays off until the operator names that node's agent and turns it on.
 [[settings]]
 file = "eye/settings.toml"

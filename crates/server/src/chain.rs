@@ -20,6 +20,8 @@ pub enum Rung {
     address: String,
     model: String,
     key_file: String,
+    /// The node reads pictures though its health answer does not say so.
+    images: bool,
   },
   OpenRouter {
     address: String,
@@ -83,6 +85,7 @@ pub fn local_rungs(settings: &Settings) -> Vec<Rung> {
       address: n.address.clone(),
       model: n.model.clone(),
       key_file: n.key_file.clone(),
+      images: n.images,
     })
     .collect()
 }
@@ -556,13 +559,15 @@ pub async fn modes(settings: &Settings, pool: &NodePool) -> Vec<ModeInfo> {
     let mut local = 0;
     for rung in &chain.rungs {
       let (state, reason) = match rung {
-        Rung::Local { address, .. } => {
+        Rung::Local {
+          address, images, ..
+        } => {
           if pool.busy(local) {
             ("busy".to_string(), Some("the node reads a look now".to_string()))
           } else {
             match reqwest::Client::new().get(format!("http://{address}/health")).send().await {
               Ok(r) if r.status().is_success() => match r.json::<serde_json::Value>().await {
-                Ok(v) if v.get("images").and_then(|i| i.as_bool()) == Some(true) => {
+                Ok(v) if *images || v.get("images").and_then(|i| i.as_bool()) == Some(true) => {
                   ("ready".to_string(), None)
                 }
                 Ok(_) => ("down".to_string(), Some("the node reads no pictures".to_string())),
