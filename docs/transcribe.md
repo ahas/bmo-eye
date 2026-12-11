@@ -126,6 +126,13 @@ node, its engine, its model and the commit it was taken at. The four measured no
 3.4 s each, reading as `qwen4-35b-a3b-compact` on `Strata strata-q4-lite-serve-0`; two of them carried a
 settings' model name they did not serve, which the check replaced.
 
+The run measures itself as it goes: `read-summary.json` holds the calls, seconds and tokens per node.
+Over the sample's first 17 documents — 199 pages of mixed size — the four nodes answered 237 pages an
+hour, 31.9 s a call with 23 pages read twice while their way up was settled and the nodes busy 72% of the
+wall; the figures were taken on `salaryman` at commit `34d7ff5`, every node serving
+`qwen4-35b-a3b-compact` (`Qwen4-35B-A3B-Compact-abliterated-mlfix.strata`) on
+`Strata strata-q4-lite-serve-0`.
+
 ### A file kept in more than one place
 
 The scan records each document's sha256, and `read` uses it: of documents that are byte-for-byte the same
