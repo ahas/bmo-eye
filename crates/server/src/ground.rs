@@ -30,9 +30,6 @@ const RECEIVER_FILE: &str = "env/receiver.env";
 const RECEIVER_ADDRESS: &str = "RECEIVER_ADDRESS";
 const RECEIVER_TOKEN: &str = "RECEIVER_TOKEN";
 
-/// The environment naming this machine's data root, where that file stands.
-const DATA_DIR: &str = "BMO_DATA_DIR";
-
 /// The one sentence answering every path the caller's ground does not reach. It says nothing of the file, so a
 /// path that stands and one that does not are answered alike, and so is a path that runs out of the ground
 /// through a link.
@@ -229,14 +226,13 @@ fn norm(path: &Path) -> PathBuf {
 }
 
 /// The receiver's boundary, as a call finds it: the environment names it, else the env file under the data
-/// root does, which the receiver writes as it is deployed. The data root is read from where this unit's own
-/// folders stand first, then from the environment, then from this installation's place.
+/// root does, which the receiver writes as it is deployed. The data root is the folder this unit's own root
+/// stands in, and no other place is looked in.
 fn receiver(settings: &Settings) -> Option<(String, String)> {
-  let kept = data_roots(settings)
-    .iter()
-    .map(|root| root.join(RECEIVER_FILE))
-    .find(|file| file.is_file())
-    .map(|file| env_file(&file))
+  let kept = settings
+    .root()
+    .parent()
+    .map(|root| env_file(&root.join(RECEIVER_FILE)))
     .unwrap_or_default();
   let named = |name: &str| {
     std::env::var(name)
@@ -247,20 +243,6 @@ fn receiver(settings: &Settings) -> Option<(String, String)> {
   };
 
   Some((named(RECEIVER_ADDRESS)?, named(RECEIVER_TOKEN)?))
-}
-
-/// Where this machine's data root may stand, in the order a call reads it: the folder this unit's own root
-/// stands in, the root the environment names, and this installation's own place.
-fn data_roots(settings: &Settings) -> Vec<PathBuf> {
-  let mut roots: Vec<PathBuf> =
-    settings.root().parent().map(|parent| vec![parent.to_path_buf()]).unwrap_or_default();
-
-  if let Some(named) = std::env::var(DATA_DIR).ok().filter(|value| !value.trim().is_empty()) {
-    roots.push(PathBuf::from(named));
-  }
-
-  roots.push(crate::config::expand("~/.local/share/bmo/data"));
-  roots
 }
 
 /// The values of a `KEY=value` file, each line's key taken before its first `=` and its value after it as it

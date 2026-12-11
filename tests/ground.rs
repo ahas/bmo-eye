@@ -406,6 +406,17 @@ async fn a_ground_that_cannot_be_read_refuses_the_call_rather_than_reaching_ever
 }
 
 #[tokio::test]
+async fn a_receiver_named_nowhere_under_this_units_data_root_refuses_the_call() {
+  let scratch = Scratch::new("nowhere");
+
+  let refused = Ground::of(Some(&turn(Some("agent-a"))), &scratch.settings())
+    .await
+    .expect_err("no receiver file beside the unit's root names no receiver");
+
+  assert!(refused.contains("ground-unknown") && refused.contains("named nowhere"), "{refused}");
+}
+
+#[tokio::test]
 async fn a_call_reaching_for_a_file_of_somebody_else_makes_no_look() {
   let scratch = Scratch::new("entry");
   let asked: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));

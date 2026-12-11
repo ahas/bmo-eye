@@ -102,7 +102,7 @@ agent the look is made for. A source that is an `https` address, or a video page
 `upload` is the caller's own bytes: neither opens a folder, so a look naming only such sources is answered with no
 agent and asks the receiver nothing. A source that is a path on this machine reaches the folders that are the
 agent's own and nothing else. Whose folders those are the receiver answers for the agent from the relations it
-keeps, by organisation, user and ownership (bmo-receiver's `docs/room-files.md`, 「Tools that take a path」):
+keeps, by organisation, user and ownership (bmo-receiver's `docs/api.md`, 「Supervisors」, `GET /acting-ground`):
 no hand keeps the machine whole by an identity or a marker of its own, and neither an administrator, nor a run
 the job runner holds, nor the deployment's own call has a path opened by its own.
 
