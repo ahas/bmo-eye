@@ -115,6 +115,25 @@ run and named in the summary. `--node` narrows the list. The hosted backend is a
 `--allow-hosted`, since these documents carry names, signatures and seals and its words would leave the
 machine.
 
+Before the first page is asked, the run checks every node it was given. It asks `/v1/models` what the node
+serves and reads pages under that name — where the settings' name is not served and the node serves one
+model, the run takes the served one — and it shows the node a probe picture of known words, which the node
+must read back to be asked at all. A node's own health and model answers have been known to deny that it
+reads pictures while it read them fine, so only the probe settles it. A node that fails either step is set
+aside for the run with its reason, printed and kept in `read-summary.json` under `engines_checked`; the
+check also records each node's engine build and model file from `/props`, so a measurement can name the
+node, its engine, its model and the commit it was taken at. The four measured nodes passed the probe in
+3.4 s each, reading as `qwen4-35b-a3b-compact` on `Strata strata-q4-lite-serve-0`; two of them carried a
+settings' model name they did not serve, which the check replaced.
+
+### A file kept in more than one place
+
+The scan records each document's sha256, and `read` uses it: of documents that are byte-for-byte the same
+file, the first in path order is read and every other copy shares its reading. The copy gets its own page
+record — the same pages, nodes and answers — with `shared_from` naming the original it was drawn from, and
+the summary counts `shared_copies` apart from the readings the run actually asked. Over the January folder
+of the sample, four copies of four documents cost 59 page readings where 118 pages were answered.
+
 ### What a read leaves
 
 Each document answers into `pages/<doc id>.json`: how it was read, and per page the method, the node and
@@ -125,8 +144,8 @@ settled, the markers over all pages, the characters and tokens, and every page t
 reason.
 
 The log and the summary hold no word of any document: page numbers, methods, nodes, timings and counts
-only. What a document says reaches one file, its own page record, until the Markdown step puts it beside
-the document.
+only — the summary also holds the run-start engine check and the counts of shared copies. What a document
+says reaches one file, its own page record, until the Markdown step puts it beside the document.
 
 `read` is resumable at the page: a page already answered, with no error, is kept when the document's size
 and modification time and the run's `--dpi`, `--max-side` and `--max-tokens` are unchanged, so a run

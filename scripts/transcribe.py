@@ -10,6 +10,11 @@ file as it stands, and a page that is a picture is drawn at a set resolution, tu
 transcribed by a local engine node, with its handwriting, signatures, stamps, drawings and unreadable
 places marked in what it answers.
 
+Before the first page is asked, the run checks each node it was given: what it serves and whether it
+reads a picture at all, since a node's own health and model answers have been known to say it cannot.
+Pages are read under the name the node serves, and a node that fails the check is set aside with its
+reason. A byte-identical copy of a document is read once, and its answer is shared with every copy.
+
 The scan records counts and shapes only, so it leaves nothing of what the documents say in the files it
 makes. The read writes what a page says into its own page record under the run folder, and into no log:
 a run's log holds page numbers, methods, timings and counts, never a word of a document.
@@ -585,6 +590,14 @@ DEFAULT_MAX_TOKENS = 4096  # the room a page's transcription is given, as the un
 DEFAULT_PROBE_TOKENS = 256  # the room a turn of a page is tried out in: a wrong way up rambles to its cap
 DEFAULT_TIMEOUT = 300      # a page is waited for however long its node reads
 
+# The words a node must read back from a probe picture before the run shows it a page. A node's `/health`
+# answered `images: false` and its `/v1/models` answered text-only modalities while it read pictures fine,
+# so nothing but a picture it reads settles whether a node reads.
+PROBE_TEXT = "TESTER 4873 PAGE"
+PROBE_PROMPT = ("Read the words printed on this picture exactly as they stand. "
+                "Answer with those words and nothing else.")
+PROBE_ANSWER_TOKENS = 64   # the room a probe answer is given: it has a handful of words to say
+
 AXIS_RATIO = 1.15          # how much spikier one projection profile must be to settle the page's axis
 BAND_MARGIN = 0.03         # how much more of the page's ink the top band must hold to settle which way up it is
 CENTROID_MARGIN = 0.045    # how far a text line's ink must sit off its middle to settle which way up it is
@@ -816,6 +829,100 @@ def ask_engine(pool: BackendPool, pictures: list[Path], prompt: str, max_tokens:
         answer["model"] = backend.model
         return answer
     raise ReadError(last or "no engine answered: every node the settings name is set aside or came free")
+
+
+# ---------------------------------------------------------------- the run-start engine check
+
+def node_get(backend: Backend, suffix: str, timeout: int) -> dict:
+    """One GET to a node's own address, beside the chat URL the settings give it."""
+    root = backend.url.split("/v1/")[0]
+    request = urllib.request.Request(root + suffix,
+                                     headers={"authorization": f"Bearer {backend.key()}"})
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            return json.load(response)
+    except urllib.error.HTTPError as exc:
+        detail = exc.read().decode("utf-8", "replace")[:200] if exc.fp else str(exc)
+        raise ReadError(f"{backend.name} HTTP {exc.code}: {detail}") from exc
+    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        raise ReadError(f"{backend.name}: {type(exc).__name__}: {exc}") from exc
+    except json.JSONDecodeError as exc:
+        raise ReadError(f"{backend.name}: the answer did not read: {exc}") from exc
+
+
+def make_probe_picture(work: Path) -> Path:
+    """A white card with the probe's words printed on it, enlarged so a picture reader sees them."""
+    from PIL import Image, ImageDraw
+    line = Image.new("L", (8, 8), "white")
+    left, top, right, bottom = ImageDraw.Draw(line).textbbox((0, 0), PROBE_TEXT)
+    width, height = right - left + 16, bottom - top + 16
+    picture = Image.new("L", (width, height), "white")
+    ImageDraw.Draw(picture).text((8 - left, 8 - top), PROBE_TEXT, fill=0)
+    picture = picture.resize((width * 8, height * 8), Image.NEAREST)
+    path = work / "probe.png"
+    picture.save(path)
+    return path
+
+
+def check_backend(backend: Backend, probe_png: Path, timeout: int) -> dict:
+    """What one node serves and whether it reads a picture: its own name first, then the probe's words."""
+    info = {"served": [], "model": backend.model, "engine": None, "model_file": None,
+            "probe": None, "seconds": None}
+    started = time.time()
+    try:
+        served = [str(model.get("id"))
+                  for model in node_get(backend, "/v1/models", timeout).get("data") or []
+                  if model.get("id")]
+        info["served"] = served
+        if not served:
+            info["probe"] = "the node serves no model"
+            return info
+        if backend.model not in served:
+            if len(served) == 1:
+                info["model"] = served[0]
+            else:
+                info["probe"] = (f"the settings name {backend.model}, the node serves "
+                                 + ", ".join(served))
+                return info
+        backend.model = info["model"]
+        try:
+            props = node_get(backend, "/props", timeout)
+            info["engine"] = props.get("build_info")
+            info["model_file"] = props.get("model_path")
+        except ReadError:
+            pass  # a node that reads pages but keeps no /props is still a node the run can use
+        answer = ask_backend(backend, [probe_png], PROBE_PROMPT, PROBE_ANSWER_TOKENS, timeout)
+        read_back = " ".join(answer["text"].split()).upper()
+        if PROBE_TEXT in read_back:
+            info["probe"] = "ok"
+        else:
+            info["probe"] = f"the probe picture answered: {answer['text'].strip()[:120]}"
+    except ReadError as exc:
+        info["probe"] = str(exc)
+    except Exception as exc:  # a node that answers oddly is set aside with what it did, not a stack trace
+        info["probe"] = f"{type(exc).__name__}: {exc}"
+    info["seconds"] = round(time.time() - started, 1)
+    return info
+
+
+def check_engines(backends: list[Backend], timeout: int) -> tuple[list[Backend], dict]:
+    """Ask each local node what it serves and to read a probe picture; keep the nodes that read it."""
+    nodes = [backend for backend in backends if backend.kind == "local"]
+    if not nodes:
+        return backends, {}
+    work = Path(tempfile.mkdtemp(prefix="eye-probe-"))
+    try:
+        probe_png = make_probe_picture(work)
+        with concurrent.futures.ThreadPoolExecutor(max_workers=len(nodes)) as threads:
+            infos = list(threads.map(lambda backend: check_backend(backend, probe_png, timeout), nodes))
+    finally:
+        for leftover in work.glob("*"):
+            leftover.unlink(missing_ok=True)
+        work.rmdir()
+    report = {backend.name: info for backend, info in zip(nodes, infos)}
+    good = [backend for backend in backends
+            if backend.kind != "local" or report[backend.name]["probe"] == "ok"]
+    return good, report
 
 
 # ------------------------------------------------------------- the way up a page stands
@@ -1276,6 +1383,21 @@ def pages_already_read(path: Path, row: dict, options: argparse.Namespace) -> di
     return {page["n"]: page for page in record.get("pages") or [] if page.get("error") is None}
 
 
+def share_record(base: dict, row: dict) -> dict:
+    """A byte-identical copy's record: the reading its original already did, under the copy's own name."""
+    shared = dict(base)
+    shared["doc_id"] = row["doc_id"]
+    shared["rel_path"] = row["rel_path"]
+    shared["source_path"] = row["source_path"]
+    shared["name"] = row["name"]
+    shared["read_at"] = now()
+    shared["source"] = {"bytes": row.get("bytes"), "mtime": row.get("mtime"), "sha256": row.get("sha256")}
+    shared["shared_from"] = {"doc_id": base.get("doc_id"), "rel_path": base.get("rel_path")}
+    shared["seconds"] = 0.0
+    shared["pages"] = list(base.get("pages") or [])
+    return shared
+
+
 def read_document(row: dict, pool: BackendPool | None, options: argparse.Namespace,
                   hold) -> dict:
     """One document read page by page, as the manifest says it must be.
@@ -1376,13 +1498,26 @@ def cmd_read(args: argparse.Namespace) -> int:
     if args.limit:
         rows = rows[:args.limit]
 
+    # A byte-identical copy is read once: the first row of each sha256 group is read, the rest share it.
+    canonical: dict[str, dict] = {}
+    to_read: list[dict] = []
+    shared_rows: list[tuple[dict, dict]] = []
+    for row in rows:
+        digest = row.get("sha256")
+        if digest and digest in canonical:
+            shared_rows.append((row, canonical[digest]))
+        else:
+            if digest:
+                canonical[digest] = row
+            to_read.append(row)
+
     backends, notes = load_backends(args.settings, args.allow_hosted,
                                     [name.strip() for name in args.node.split(",") if name.strip()])
-    pool = BackendPool(backends) if backends else None
-    engine_pages = sum(row.get("engine_pages") or 0 for row in rows)
-    text_pages = sum(row.get("text_pages") or 0 for row in rows)
+    engine_pages = sum(row.get("engine_pages") or 0 for row in to_read)
+    text_pages = sum(row.get("text_pages") or 0 for row in to_read)
     print(f"documents {len(rows)}  pages {sum(row.get('pages') or 0 for row in rows)}  "
-          f"as text {text_pages}  by engine {engine_pages}")
+          f"as text {text_pages}  by engine {engine_pages}"
+          + (f"  shared {len(shared_rows)} copies read once with their originals" if shared_rows else ""))
     print(f"engines: {', '.join(b.name for b in backends) or 'none'}"
           + (f"  dpi {args.dpi}  max side {args.max_side}  tokens {args.max_tokens}" if backends else ""))
     for note in notes:
@@ -1393,6 +1528,18 @@ def cmd_read(args: argparse.Namespace) -> int:
         return 0
     if not backends and engine_pages:
         print("no engine answers, and pages need one: only the text layers will be read", file=sys.stderr)
+
+    checked: dict[str, dict] = {}
+    if backends and engine_pages:
+        backends, checked = check_engines(backends, args.timeout)
+        for name, info in checked.items():
+            if info["probe"] == "ok":
+                print(f"  probe {name}: ok — reads as {info['model']}"
+                      + (f", {info['engine']}" if info["engine"] else "")
+                      + f", {info['seconds']}s")
+            else:
+                print(f"  probe {name}: set aside — {info['probe']}")
+    pool = BackendPool(backends) if (backends or checked) else None
 
     Path(args.pages).mkdir(parents=True, exist_ok=True)
     log = open(out / "read.log", "a", encoding="utf-8")
@@ -1419,22 +1566,40 @@ def cmd_read(args: argparse.Namespace) -> int:
 
     try:
         with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, args.jobs)) as pool_threads:
-            for index, record in enumerate(pool_threads.map(work, rows), 1):
+            for index, record in enumerate(pool_threads.map(work, to_read), 1):
                 write_json(Path(args.pages) / f"{record['doc_id']}.json", record)
                 with lock:
                     read.append(record)
-                if index % 10 == 0 or index == len(rows):
-                    print(f"  {index}/{len(rows)}  {int(time.time() - started)}s")
+                if index % 10 == 0 or index == len(to_read):
+                    print(f"  {index}/{len(to_read)}  {int(time.time() - started)}s")
+        # The copies take their share of the reading their originals already did: no page is asked again.
+        by_doc = {record["doc_id"]: record for record in read}
+        for row, base_row in shared_rows:
+            base = by_doc.get(base_row["doc_id"])
+            if base is None:
+                continue
+            record = share_record(base, row)
+            write_json(Path(args.pages) / f"{record['doc_id']}.json", record)
+            characters = sum(len(page.get("text") or "") for page in record["pages"])
+            with lock:
+                read.append(record)
+                log.write(f"{now()}\t{row.get('rel_path')}\t-\tshared\t{base_row.get('doc_id')}\t-\t-\t"
+                          f"{characters}\t0\t0\t\n")
+                log.flush()
     finally:
         log.close()
 
     pages = [page for record in read for page in record.get("pages") or []]
+    read_records = [record for record in read if not record.get("shared_from")]
+    read_pages = [page for record in read_records for page in record.get("pages") or []]
     summary = {
         "at": now(),
         "root": str(out),
         "node": os.uname().nodename,
         "seconds": round(time.time() - started, 1),
         "documents": len(read),
+        "unique_reads": len(read_records),
+        "shared_copies": len(read) - len(read_records),
         "by_status": tally(read, "status"),
         "pages": len(pages),
         "by_method": tally(pages, "method"),
@@ -1443,10 +1608,11 @@ def cmd_read(args: argparse.Namespace) -> int:
         "rotated_pages": sum(1 for page in pages if (page.get("rotation") or {}).get("angle")),
         "truncated_pages": sum(1 for page in pages if page.get("truncated")),
         "pages_read_twice": sum(1 for page in pages if (page.get("turns_read") or 1) > 1),
-        "engine_calls": sum(page.get("calls") or 0 for page in pages),
+        "engine_calls": sum(page.get("calls") or 0 for page in read_pages),
         "markers": {name: sum((page.get("markers") or {}).get(name, 0) for page in pages) for name in MARKERS},
         "characters": sum(len(page.get("text") or "") for page in pages),
         "output_tokens": sum(page.get("output_tokens") or 0 for page in pages),
+        "engines_checked": checked,
         "engine": pool.report() if pool else {"calls": {}, "set_aside": {}},
         "unreadable_documents": [{"path": record.get("rel_path"), "error": record.get("error")}
                                  for record in read if record.get("status") == "error"][:200],
@@ -1462,7 +1628,9 @@ def cmd_read(args: argparse.Namespace) -> int:
     print("  markers: " + ", ".join(f"{k}={v}" for k, v in summary["markers"].items()))
     print(f"  rotated {summary['rotated_pages']} pages, read twice {summary['pages_read_twice']}, "
           f"cut and rejoined {summary['truncated_pages']}, {summary['engine_calls']} engine calls, "
-          f"{summary['characters']} characters, {summary['output_tokens']} output tokens")
+          f"{summary['characters']} characters, {summary['output_tokens']} output tokens"
+          + (f", {summary['shared_copies']} copies shared their originals' reading"
+             if summary["shared_copies"] else ""))
     if summary["engine"].get("set_aside"):
         print(f"  set aside: " + ", ".join(f"{k} ({v})" for k, v in summary["engine"]["set_aside"].items()))
     print(f"wrote {args.pages}\nwrote {out / 'read-summary.json'}")
