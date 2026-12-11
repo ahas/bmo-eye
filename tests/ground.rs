@@ -64,10 +64,13 @@ impl Scratch {
   /// The settings of a unit whose own folders stand under this data root, which is where a call looks for the
   /// receiver beside them.
   fn settings(&self) -> Settings {
-    Settings {
-      root: self.root.join("eye").to_string_lossy().into_owned(),
-      ..Settings::default()
-    }
+    let eye = self.root.join("eye");
+    Settings::parse(&format!(
+      "listen = \"127.0.0.1:0\"\nroot = {root:?}\ntoken-file = {token:?}\n[hosted.openrouter]\nenabled = false\n[hosted.gemini]\nenabled = false\n",
+      root = eye.to_string_lossy(),
+      token = eye.join("token").to_string_lossy(),
+    ))
+    .unwrap()
   }
 
   /// Names the receiver in this data root's own env file, whose values hold a `#` and a `$` to prove they are

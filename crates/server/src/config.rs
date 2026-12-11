@@ -2,6 +2,7 @@
 //! hosted backends' keys and the road to the speech node (`docs/engines.md`, 「Where the vision unit
 //! stands」).
 
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
@@ -9,11 +10,8 @@ use serde::Deserialize;
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub struct Settings {
-  #[serde(default = "default_listen")]
   pub listen: String,
-  #[serde(default = "default_root")]
   pub root: String,
-  #[serde(default = "default_token_file")]
   pub token_file: String,
   #[serde(default)]
   pub local: Local,
@@ -25,18 +23,6 @@ pub struct Settings {
   pub media: Media,
   #[serde(default)]
   pub gate: Gate,
-}
-
-fn default_listen() -> String {
-  "127.0.0.1:7435".into()
-}
-
-fn default_root() -> String {
-  "~/.local/share/bmo/data/eye".into()
-}
-
-fn default_token_file() -> String {
-  "~/.local/share/bmo/data/eye/token".into()
 }
 
 /// The local OpenAI-compatible engine nodes a look asks first, in order. None is named by default: with the
@@ -226,21 +212,6 @@ impl Default for Media {
   }
 }
 
-impl Default for Settings {
-  fn default() -> Self {
-    Settings {
-      listen: default_listen(),
-      root: default_root(),
-      token_file: default_token_file(),
-      local: Local::default(),
-      hosted: Hosted::default(),
-      speech: Speech::default(),
-      media: Media::default(),
-      gate: Gate::default(),
-    }
-  }
-}
-
 /// The gate whose translator puts a question into English (`docs/engines.md`, 「The gate」): its base address,
 /// none by default, and the file its bearer token stands in.
 #[derive(Debug, Clone, Deserialize)]
@@ -277,18 +248,30 @@ pub fn expand(path: &str) -> PathBuf {
 
 impl Settings {
   /// The settings file the environment names in `BMO_EYE_SETTINGS`, else the service's own under the data root
-  /// `BMO_DATA_DIR` names. A file that does not stand, a data root named nowhere, and a backend switched on with
-  /// no model each stop the load, naming what is missing.
+  /// `BMO_DATA_DIR` names. A file that does not stand, a data root named nowhere, a missing `listen`, `root` or
+  /// `token-file`, and a backend switched on with no model each stop the load, naming what is missing.
   pub fn load() -> Result<Settings, String> {
-    let path = match std::env::var_os("BMO_EYE_SETTINGS") {
-      Some(named) => PathBuf::from(named),
-      None => std::env::var_os("BMO_DATA_DIR")
-        .map(|root| PathBuf::from(root).join("eye/settings.toml"))
-        .ok_or("neither BMO_EYE_SETTINGS nor BMO_DATA_DIR is set, so no settings file is named")?,
-    };
-    let text = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let settings: Settings = toml::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?;
-    settings.complete().map_err(|missing| format!("{}: {missing}", path.display()))?;
+    Settings::read(&Settings::path(std::env::var_os("BMO_EYE_SETTINGS"), std::env::var_os("BMO_DATA_DIR"))?)
+  }
+
+  /// Where the settings file stands, from the values of `BMO_EYE_SETTINGS` and `BMO_DATA_DIR`.
+  pub fn path(named: Option<OsString>, data_root: Option<OsString>) -> Result<PathBuf, String> {
+    match named {
+      Some(named) => Ok(PathBuf::from(named)),
+      None => data_root.map(|root| PathBuf::from(root).join("eye/settings.toml")).ok_or_else(|| {
+        "neither BMO_EYE_SETTINGS nor BMO_DATA_DIR is set, so no settings file is named".into()
+      }),
+    }
+  }
+
+  pub fn read(path: &Path) -> Result<Settings, String> {
+    let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    Settings::parse(&text).map_err(|e| format!("{}: {e}", path.display()))
+  }
+
+  pub fn parse(text: &str) -> Result<Settings, String> {
+    let settings: Settings = toml::from_str(text).map_err(|e| e.to_string())?;
+    settings.complete()?;
     Ok(settings)
   }
 

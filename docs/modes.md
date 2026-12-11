@@ -15,7 +15,9 @@ settings name and the hosted backends, and the vision unit itself holds no weigh
 
 ## The rule every mode follows
 
-- **The chain is asked in order, and the first backend that answers answers the look.** A rung that cannot
+- **The chain is the settings' local nodes in their order, then OpenRouter where `hosted.openrouter.enabled`
+  is on, then, for `watch` alone, Gemini where `hosted.gemini.enabled` is on, then the caller.** It is asked in
+  order, and the first backend that answers answers the look. A rung that cannot
   be reached, or that fails, is recorded and the next is asked. The look's `chain` is the whole attempt
   (`docs/api.md`, 「The chain report」).
 - **The local nodes are one pool, and each look is sent to an idle node.** Every node the `[local]` section
@@ -40,13 +42,16 @@ settings name and the hosted backends, and the vision unit itself holds no weigh
 - **A look is answered in the language it was asked in.** A question put into English carries the
   instruction to answer in the language it was written in, so the answer comes back in that language. A
   look that names no question is asked the mode's own English question and answered in English. A document
-  read by `read` is transcribed as it stands, in its own language.
+  read by `read` is transcribed as it stands, in its own language. The question, where absent, is the one each
+  mode's section gives.
 - **A mode refuses what it does not read** with 422 `unsupported-source`, naming the mode and the source.
 
 ## see: images
 
 Images are read as they are, up to sixteen in one look, in one request. A chart, a screenshot and a photo
 are the same input; what differs is the question.
+
+**The question,** where absent, is "Describe what this picture shows."
 
 **What it takes.** PNG, JPEG and WebP, up to 20 MiB each; an animated image is read at its first frame. The
 image is sent as it stands: the node's reader scales it to the picture it encodes, 300 tokens at most.
@@ -68,6 +73,8 @@ shop, business number and total — each answered correctly.
 
 A document is read for its text: a scan, a PDF page, an image of a table. The answer is the text itself, in
 the document's own order, and a table as markdown where `tables` is true.
+
+**The question,** where absent, is "Transcribe the text of this document from top to bottom, exactly as it stands."
 
 **What it takes.** PDF, PNG, JPEG and TIFF, up to 16 sources and 20 MiB each. A PDF is read page by page;
 `pages` narrows it. A PDF with a text layer is still read as an image: what the caller wants is what the
@@ -100,6 +107,8 @@ one, and a page it could not read is answered as a failed rung with the reason.
 
 A video is read as frames and as speech. The frames go to a local engine node as pictures; the speech goes to
 the speech node's CPU and comes back as a transcript; the answer is written from both.
+
+**The question,** where absent, is "Say what this video shows and what it reports."
 
 **What it takes**
 

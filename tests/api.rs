@@ -100,6 +100,16 @@ fn chat(content: &str, finish_reason: &str) -> Reply {
   Arc::new(move |_| answer.clone())
 }
 
+/// The settings of a service whose store stands in `dir`, every other key at its default.
+fn settings_at(dir: &std::path::Path) -> Settings {
+  Settings::parse(&format!(
+    "listen = \"127.0.0.1:0\"\nroot = {root:?}\ntoken-file = {token:?}\n[hosted.openrouter]\nenabled = false\n[hosted.gemini]\nenabled = false\n",
+    root = dir.to_string_lossy(),
+    token = dir.join("token").to_string_lossy(),
+  ))
+  .unwrap()
+}
+
 /// A service whose chain is the stand-in local engine nodes named, then a stand-in OpenRouter where one is given.
 pub(crate) struct Service {
   pub(crate) base: String,
@@ -173,11 +183,7 @@ async fn service_built(
     format!("RECEIVER_ADDRESS={receiver}\nRECEIVER_TOKEN=receiver-token\n"),
   )
   .unwrap();
-  let mut settings = Settings {
-    listen: "127.0.0.1:0".into(),
-    root: dir.to_string_lossy().to_string(),
-    ..Settings::default()
-  };
+  let mut settings = settings_at(&dir);
   settings.media.work_dir = dir.join("work").to_string_lossy().to_string();
   if let Some(program) = ffmpeg {
     settings.media.ffmpeg = program.to_string();

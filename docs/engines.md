@@ -94,7 +94,7 @@ reads the transcript back.
 |---|---|
 | the server | `127.0.0.1:7435`, `bmo-eye.service` |
 | the release | `~/.local/share/bmo-eye/deploy`, the one path every caller uses |
-| the settings | the file `BMO_EYE_SETTINGS` names, else `eye/settings.toml` under `BMO_DATA_DIR` (`~/.local/share/bmo/data/eye/settings.toml`, linked into the release); with neither variable, or no file there, the service does not start |
+| the settings | the file `BMO_EYE_SETTINGS` names, else `eye/settings.toml` under `BMO_DATA_DIR` (`~/.local/share/bmo/data/eye/settings.toml`, linked into the release); with neither variable, or no file there, or with no `listen`, `root` or `token-file` in it, the service does not start |
 | its store | `~/.local/share/bmo/data/eye/`, SQLite and the uploads' bytes |
 | the local engine nodes | the addresses the settings' `[local]` section lists, none by default |
 | the nodes' keys | each node's `key_file` in the settings |

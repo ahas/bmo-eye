@@ -1,6 +1,7 @@
 # What installing the vision unit on a fresh machine needs, read by the testbed's install verb (bmo-testbed's
 # docs/install.md, 「The install declaration」). The settings are the service's own (docs/engines.md, 「Where the vision
-# unit stands」); every key the settings leave out takes the binary's default.
+# unit stands」); `listen`, `root` and `token-file` are required and the service does not start without them; every
+# other key the settings leave out takes the binary's default.
 
 install = 1
 
