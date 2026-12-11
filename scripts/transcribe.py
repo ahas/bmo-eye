@@ -1814,9 +1814,9 @@ Words that appear two or more times on the other pages of this document: {words}
 Rules:
 - "from" is copied from the page exactly as it is written, and includes the neighbouring word or two that show the case. Never give a bare word that could stand correctly elsewhere on the page.
 - "to" differs from "from" only in the misread syllables: keep every space and every other letter as written. Change at most two syllables of the phrase. Never change a number, a date, a Latin letter, a person's name or a mark such as {mark}.
-- A listed term may be misread as a word that looks or sounds alike (for example 동바리 as 동바라, 거푸집 as 거푸질). Propose a correction only when the page's own words make the misreading plain, and then choose the term that differs from the misread word in the fewest syllables (a term that sounds or looks nearly the same), never a different term that merely fits the topic.
-- Leave a word alone when it is a real word that fits its place in its sentence. Everyday Korean function words such as 대해, 통해, 위해, 비해 and 따라 are usually correct: "{kept}" is correct Korean, while a word of the same shape in front of a work that is installed or taken down is a misread term.
-- Answer with JSON only: {{"corrections": [{{"from": "...", "to": "...", "why": "..."}}]}}, or {{"corrections": []}} when nothing needs correcting. For instance, a page line "동바라 설치 후 점검" gives {{"corrections": [{{"from": "동바라 설치", "to": "동바리 설치", "why": "동바라 is a misreading of the listed term 동바리"}}]}}: the same words and spaces, one syllable changed.
+- A listed term may be misread as a word that looks or sounds alike (for example {misread_example}). Propose a correction only when the page's own words make the misreading plain, and then choose the term that differs from the misread word in the fewest syllables (a term that sounds or looks nearly the same), never a different term that merely fits the topic.
+- Leave a word alone when it is a real word that fits its place in its sentence. Everyday Korean function words such as {function_examples} are usually correct: "{kept}" is correct Korean, while a word of the same shape in front of a work that is installed or taken down is a misread term.
+- Answer with JSON only: {{"corrections": [{{"from": "...", "to": "...", "why": "..."}}]}}, or {{"corrections": []}} when nothing needs correcting. For instance, {json_example}
 
 Page:
 <<<
@@ -1824,9 +1824,9 @@ Page:
 >>>"""
 
 WORD = re.compile(f"(?:{LETTER.pattern})+")
-# Everyday words that look like a misread term but stand correctly after a particle ("에 비해", "을 통해").
-FUNCTION_WORDS = ("비해", "대해", "통해", "위해", "따라", "의해", "관해", "대한", "위한", "통한", "따른", "의한")
-AFTER_PARTICLE = re.compile(r"(?:에서|에게|에|을|를|으로|로|과|와|의|도|만)\s*$")
+# Everyday words that look like a misread term but stand correctly after a particle, and the particles.
+FUNCTION_WORDS = tuple(MESSAGES["function_words"])
+AFTER_PARTICLE = re.compile(f"(?:{'|'.join(MESSAGES['particles'])})\\s*$")
 MARK_LABEL = re.compile(r"^\W|\W+$")
 HANGUL_WORD = re.compile(f"(?:{HANGUL.pattern}){{2,}}")
 
@@ -1927,7 +1927,10 @@ def correct_page(pool: BackendPool, record: dict, page: dict, texts: list[str], 
                                    category=Path(record.get("rel_path") or "").parent.name,
                                    terms=", ".join(terms), words=", ".join(other_words(texts, own, terms)),
                                    text=page["text"], mark=MARKERS["handwriting"],
-                                   kept=MESSAGES["correction.kept_example"])
+                                   kept=MESSAGES["correction.kept_example"],
+                                   misread_example=MESSAGES["correction.misread_example"],
+                                   function_examples=MESSAGES["correction.function_examples"],
+                                   json_example=MESSAGES["correction.json_example"])
     answer = ask_engine(pool, [], prompt, CORRECT_TOKENS, options.timeout)
     doc_text = "\n".join(texts)
     accepted: list[dict] = []

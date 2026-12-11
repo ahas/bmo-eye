@@ -60,5 +60,36 @@
  "note.shared": "- 같은 파일이라 읽기를 새로 하지 않고 `{path}`의 읽기를 가져왔다.",
  "correction.open": "⟨보정: ",
  "correction.close": "⟩",
- "correction.kept_example": "이 작업에 대해"
+ "correction.kept_example": "이 작업에 대해",
+ "function_words": [
+  "비해",
+  "대해",
+  "통해",
+  "위해",
+  "따라",
+  "의해",
+  "관해",
+  "대한",
+  "위한",
+  "통한",
+  "따른",
+  "의한"
+ ],
+ "particles": [
+  "에서",
+  "에게",
+  "에",
+  "을",
+  "를",
+  "으로",
+  "로",
+  "과",
+  "와",
+  "의",
+  "도",
+  "만"
+ ],
+ "correction.misread_example": "동바리 as 동바라, 거푸집 as 거푸질",
+ "correction.function_examples": "대해, 통해, 위해, 비해 and 따라",
+ "correction.json_example": "a page line \"동바라 설치 후 점검\" gives {\"corrections\": [{\"from\": \"동바라 설치\", \"to\": \"동바리 설치\", \"why\": \"동바라 is a misreading of the listed term 동바리\"}]}: the same words and spaces, one syllable changed."
 }
