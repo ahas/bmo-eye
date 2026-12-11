@@ -111,7 +111,7 @@ fn chat(content: &str, finish_reason: &str) -> Reply {
 /// The settings of a service whose store stands in `dir`, every other key at its default.
 fn settings_at(dir: &std::path::Path) -> Settings {
   Settings::parse(&format!(
-    "listen = \"127.0.0.1:0\"\nroot = {root:?}\ntoken-file = {token:?}\n[hosted.openrouter]\nenabled = false\n[hosted.gemini]\nenabled = false\n",
+    "listen = \"127.0.0.1:0\"\nroot = {root:?}\ntoken_file = {token:?}\n[hosted.openrouter]\nenabled = false\n[hosted.gemini]\nenabled = false\n",
     root = dir.to_string_lossy(),
     token = dir.join("token").to_string_lossy(),
   ))

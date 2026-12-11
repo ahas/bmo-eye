@@ -8,7 +8,6 @@ use std::path::{Path, PathBuf};
 use serde::Deserialize;
 
 #[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "kebab-case")]
 pub struct Settings {
   pub listen: String,
   pub root: String,
@@ -219,7 +218,6 @@ impl Default for Media {
 /// The gate whose translator puts a question into English (`docs/engines.md`, 「The gate」): its base address,
 /// none by default, and the file its bearer token stands in.
 #[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "kebab-case")]
 pub struct Gate {
   #[serde(default)]
   pub address: Option<String>,
@@ -253,7 +251,7 @@ pub fn expand(path: &str) -> PathBuf {
 impl Settings {
   /// The settings file the environment names in `BMO_EYE_SETTINGS`, else the service's own under the data root
   /// `BMO_DATA_DIR` names. A file that does not stand, a data root named nowhere, a missing `listen`, `root` or
-  /// `token-file`, and a backend switched on with no model each stop the load, naming what is missing.
+  /// `token_file`, and a backend switched on with no model each stop the load, naming what is missing.
   pub fn load() -> Result<Settings, String> {
     Settings::read(&Settings::path(std::env::var_os("BMO_EYE_SETTINGS"), std::env::var_os("BMO_DATA_DIR"))?)
   }

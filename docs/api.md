@@ -28,7 +28,7 @@ common wire format」 and 「API design」).
   `after`.
 - Every failure is a non-2xx status with a body of `code` and `error`. A look that could not be answered
   is not a failure of the route: it is a member whose `state` is `failed` and whose `error` says why.
-- Every route takes `Authorization: Bearer <token>`. The token is the content of the settings' `token-file`,
+- Every route takes `Authorization: Bearer <token>`. The token is the content of the settings' `token_file`,
   `eye/token` under the data root, which the server writes at its start where the file is missing, readable by
   its user alone: `sk-bmo-` followed by 64 hex digits of the system's random source, so a secret scan finds it by
   its prefix. A token written without the prefix keeps working, since the token is compared whole. It is rotated

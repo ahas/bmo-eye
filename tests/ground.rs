@@ -66,7 +66,7 @@ impl Scratch {
   fn settings(&self) -> Settings {
     let eye = self.root.join("eye");
     Settings::parse(&format!(
-      "listen = \"127.0.0.1:0\"\nroot = {root:?}\ntoken-file = {token:?}\n[hosted.openrouter]\nenabled = false\n[hosted.gemini]\nenabled = false\n",
+      "listen = \"127.0.0.1:0\"\nroot = {root:?}\ntoken_file = {token:?}\n[hosted.openrouter]\nenabled = false\n[hosted.gemini]\nenabled = false\n",
       root = eye.to_string_lossy(),
       token = eye.join("token").to_string_lossy(),
     ))
