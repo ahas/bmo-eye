@@ -253,7 +253,7 @@ Nodes n3 to n6, engine Strata strata-q4-lite-serve-0, model file `Qwen4-35B-A3B-
   lack of memory, not by the route.
 - Asking again only the pages that had no reading, by the ladder of ways, with two workers, on copies of four
   earlier runs: `part1-tp` went from 10 unread pages to 1, and the pages the ladder walked this time were read
-  after `parts2` and `whole` looped, three of them by `strips4` and one by a whole page cut at its room and
+  after `parts2` and `whole` looped, three by `strips4` and two (in the other copies) by a whole page cut at its room and
   kept as `truncated`; the other copies ended with 3 unread pages (one of `verify-p1-fail`, two of
   `part1-check`) that `parts2`, `whole` at two turns and `strips4` all looped on, each listing its four ways.
   No hosted way was allowed. The 189 pages read before were left unchanged, character for character.
