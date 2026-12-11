@@ -116,7 +116,8 @@ the job runner holds, nor the deployment's own call has a path opened by its own
   caller's own`, which says nothing of the file it refused: a path that stands, one that does not, and one that
   runs out of a folder through a link or a `..` are answered alike. A path that is not absolute is refused `422`.
 - The word is resolved to the place it stands for before it is judged, the source is recorded as that place, and
-  the look reads that file through the same folders, so the file the judgement passed is the file the look reads.
+  the look reads that file through the same folders, so the file the judgement passed is the file the look reads; a video
+  is read from a copy of those bytes in the service's work folder, so no program opens the caller's path by name.
 - The look keeps `subject`, the relation subject (`user:<account>` or `unit:<unit>`) the receiver answered the
   folders for. A look that named no path asks no receiver and keeps none.
 

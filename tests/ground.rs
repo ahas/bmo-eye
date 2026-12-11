@@ -744,7 +744,15 @@ impl Looks {
 }
 
 async fn looks() -> Looks {
-  let service = crate::api::service_with(vec![("stand-in", crate::api::counting())], None).await;
+  looks_by(None).await
+}
+
+/// The same, with the ffmpeg program the looks run set to the one named.
+async fn looks_by(ffmpeg: Option<&str>) -> Looks {
+  let service = match ffmpeg {
+    Some(program) => crate::api::service_running(crate::api::counting(), program).await,
+    None => crate::api::service_with(vec![("stand-in", crate::api::counting())], None).await,
+  };
   let (a, b) = (service.dir.join("a"), service.dir.join("b"));
 
   for folder in [&a, &b] {
@@ -876,4 +884,78 @@ async fn addresses_and_uploads_are_answered_with_no_agent_and_ask_the_receiver_n
     looks.asked.lock().unwrap().is_empty(),
     "no look of an address or an upload asked the receiver"
   );
+}
+
+/// An ffmpeg and an ffprobe that keep what they are asked to open, then run the real ones.
+fn recording_programs(name: &str) -> (PathBuf, PathBuf) {
+  use std::os::unix::fs::PermissionsExt as _;
+
+  let bin = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("eye-{name}-{}", std::process::id()));
+  let log = bin.join("asked.log");
+  let _ = std::fs::remove_dir_all(&bin);
+  std::fs::create_dir_all(&bin).unwrap();
+
+  for program in ["ffmpeg", "ffprobe"] {
+    let file = bin.join(program);
+
+    std::fs::write(
+      &file,
+      format!("#!/bin/sh\necho \"$@\" >> {}\nexec /usr/bin/{program} \"$@\"\n", log.display()),
+    )
+    .unwrap();
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+  }
+
+  (bin, log)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_watch_of_a_path_reads_a_copy_of_the_bytes_the_judgement_passed_and_opens_no_path_by_name() {
+  let (bin, log) = recording_programs("watch-copy");
+  let looks = looks_by(Some(bin.join("ffmpeg").to_str().unwrap())).await;
+  let client = looks.client();
+  let video = looks.service.dir.join("a/clip.mp4");
+
+  let made = std::process::Command::new("/usr/bin/ffmpeg")
+    .args([
+      "-v",
+      "error",
+      "-f",
+      "lavfi",
+      "-i",
+      "testsrc=duration=1:size=64x64:rate=5",
+      "-pix_fmt",
+      "yuv420p",
+    ])
+    .arg(&video)
+    .status()
+    .unwrap();
+
+  assert!(made.success());
+
+  let mut look = looks.path(Some("agent-a"), word(&video));
+
+  look.mode = Mode::Watch;
+
+  let watched = client.create(&look, 20_000).await.unwrap();
+
+  assert_eq!(watched.state, "done", "{:?}", watched.error);
+  assert_eq!(watched.subject.as_deref(), Some("user:1"));
+
+  let opened = std::fs::read_to_string(&log).unwrap();
+
+  assert!(
+    !opened.contains(&word(&video)),
+    "ffmpeg and ffprobe opened the caller's path by name: {opened}"
+  );
+  assert!(opened.contains("look-") && opened.contains(".video"), "{opened}");
+  assert!(video.is_file(), "the caller's own file stays");
+
+  let left = std::fs::read_dir(looks.service.dir.join("work"))
+    .map(|dir| dir.flatten().any(|entry| entry.file_name().to_string_lossy().ends_with(".video")))
+    .unwrap_or(false);
+
+  assert!(!left, "the copy this service wrote is removed");
+
+  let _ = std::fs::remove_dir_all(&bin);
 }

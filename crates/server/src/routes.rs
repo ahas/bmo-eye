@@ -632,12 +632,10 @@ async fn prepare_and_answer(app: &Arc<App>, look: &Look, mode: Mode, ground: Opt
     };
     match mode {
       Mode::Watch => {
-        // A path the caller named is never touched; a copy this service wrote in its work folder is its own
-        // to remove.
+        // The video is always a copy this service wrote or fetched in its work folder, so ffprobe and ffmpeg
+        // never open a path the caller named.
         video = match path {
-          // Only a path the caller named is the caller's; anything the service fetched or wrote is its own
-          // to remove.
-          Some(p) => Some((p, look.sources.get(i).map(|s| s.kind.as_str()) != Some("path"))),
+          Some(p) => Some((p, true)),
           None => {
             let p = expand(&settings.media.work_dir).join(format!("look-{}-{i}.video", look.id));
             let written = p.parent().map(|dir| std::fs::create_dir_all(dir).is_ok()).unwrap_or(false)

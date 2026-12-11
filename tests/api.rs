@@ -117,6 +117,12 @@ pub(crate) async fn service_with(nodes: Vec<(&str, Reply)>, openrouter: Option<R
   service_on(addrs, openrouter, None, None).await
 }
 
+/// A service over one stand-in local node, with the ffmpeg program the look runs set to the one named.
+pub(crate) async fn service_running(reply: Reply, ffmpeg: &str) -> Service {
+  let (address, _) = stand_in(reply).await;
+  service_built(vec![("stand-in".to_string(), address)], None, None, None, Some(ffmpeg)).await
+}
+
 /// A service whose one node is set up at an address nothing answers on.
 async fn service_with_node_nobody_answers() -> Service {
   let unused = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -132,6 +138,16 @@ async fn service_on(
   openrouter: Option<Reply>,
   silent_node: Option<String>,
   gate: Option<String>,
+) -> Service {
+  service_built(nodes, openrouter, silent_node, gate, None).await
+}
+
+async fn service_built(
+  nodes: Vec<(String, String)>,
+  openrouter: Option<Reply>,
+  silent_node: Option<String>,
+  gate: Option<String>,
+  ffmpeg: Option<&str>,
 ) -> Service {
   static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
   let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
@@ -162,6 +178,10 @@ async fn service_on(
     root: dir.to_string_lossy().to_string(),
     ..Settings::default()
   };
+  settings.media.work_dir = dir.join("work").to_string_lossy().to_string();
+  if let Some(program) = ffmpeg {
+    settings.media.ffmpeg = program.to_string();
+  }
   settings.local.nodes = Vec::new();
   for (name, address) in nodes {
     settings.local.nodes.push(eye_server::config::Node {

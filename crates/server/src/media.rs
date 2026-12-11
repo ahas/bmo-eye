@@ -181,7 +181,7 @@ pub async fn read_source(
       let ground = ground.ok_or("a path source without the ground it was judged by")?;
       let bytes = ground.read(&path)?;
       let media = media_type_of(&path).unwrap_or("application/octet-stream").to_string();
-      Ok((bytes, media, Some(PathBuf::from(path))))
+      Ok((bytes, media, None))
     }
     "url" => {
       let url = source.url.clone().ok_or("a url source without a url")?;
