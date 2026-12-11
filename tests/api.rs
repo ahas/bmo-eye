@@ -1094,7 +1094,7 @@ async fn tool_see(service: &Service, labels: Value) -> (Value, String) {
     "kind": "call",
     "entry": "eye/see",
     "arguments": {"path": path, "question": "who is shown?"},
-    "session": {"holderName": "tester", "labels": labels},
+    "session": {"holderName": "tester", "labels": labels, "variables": {"BMO_TURN_AGENT": "tester-agent"}},
   });
   let client = EyeClient::new(&service.base).with_token(&service.token);
   // The picture stands in the service's own folder, which is the ground the call is judged by: no hand keeps
