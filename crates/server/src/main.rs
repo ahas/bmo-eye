@@ -13,7 +13,7 @@ use eye_server::pool::NodePool;
 use eye_server::routes::{App, app};
 use eye_server::store::Store;
 use eye_server::token::read_or_make_token;
-use eye_server::tool::{answer_text, default_question, refusal, source_ref};
+use eye_server::tool::{answer_text, default_question, ground_for, ground_of_call, refusal, source_ref};
 
 #[derive(Parser)]
 #[command(
@@ -234,19 +234,26 @@ async fn command(step: Eye) -> Result<(), String> {
   let settings = Settings::load()?;
   let token = read_token(&settings)?;
   let client = EyeClient::new(format!("http://{}", settings.listen)).with_token(token);
-  // The sources are judged against the folders the receiver answers for the hand this command is run by,
-  // before any look is made: a step in an agent's turn reaches that agent's account's folders alone, and a
-  // step whose ground cannot be read is refused rather than let reach every path.
-  let ground = Ground::of(None, &settings).await?;
+  // The sources are judged against the folders the receiver answers for the hand this command is run by, and
+  // that ground is read only where a source is a path on this machine: a step in an agent's turn reaches that
+  // agent's account's folders alone, a step whose ground cannot be read is refused rather than let reach every
+  // path, and a step naming only an address opens no folder and is answered with no ground.
   match step {
-    Eye::See(p) => put(&ground, client, Mode::See, p, None).await,
-    Eye::Read(r) => put(&ground, client, Mode::Read, r.put, r.max_tokens).await,
+    Eye::See(p) => {
+      let ground = ground_for(&p.sources, &settings).await?;
+      put(ground.as_ref(), client, Mode::See, p, None).await
+    }
+    Eye::Read(r) => {
+      let ground = ground_for(&r.put.sources, &settings).await?;
+      put(ground.as_ref(), client, Mode::Read, r.put, r.max_tokens).await
+    }
     Eye::Watch(w) => {
+      let ground = ground_for(std::slice::from_ref(&w.source), &settings).await?;
       let question = w.question.clone().unwrap_or_else(|| default_question(Mode::Watch).into());
       let look = NewLook {
         mode: Mode::Watch,
         question,
-        sources: vec![source_ref(&ground, &w.source)?],
+        sources: vec![source_ref(ground.as_ref(), &w.source)?],
         options: NewOptions {
           fps: Some(w.fps),
           max_frames: Some(w.max_frames),
@@ -314,7 +321,7 @@ async fn command(step: Eye) -> Result<(), String> {
 }
 
 async fn put(
-  ground: &Ground,
+  ground: Option<&Ground>,
   client: EyeClient,
   mode: Mode,
   p: Put,
@@ -438,11 +445,13 @@ async fn tool_answer(settings: Option<PathBuf>) -> serde_json::Value {
     Ok(t) => t,
     Err(e) => return refusal(&e),
   };
-  // How far the hand the call comes from reaches is read before the service is asked anything.
-  let ground = match Ground::of(call.get("session"), &settings).await {
+  // How far the hand the call comes from reaches is read before the service is asked anything, and only where
+  // the call names a path on this machine: a call naming only an address opens no folder and is answered with
+  // no ground of the caller's, asking the receiver nothing.
+  let ground = match ground_of_call(&call, &settings).await {
     Ok(ground) => ground,
     Err(why) => return refusal(&why),
   };
   let client = EyeClient::new(format!("http://{}", settings.listen)).with_token(token);
-  eye_server::tool::answer(&call, &client, &ground).await
+  eye_server::tool::answer(&call, &client, ground.as_ref()).await
 }

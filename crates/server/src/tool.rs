@@ -7,6 +7,7 @@ use bmo_eye_client::{EyeClient, Look, Mode, NewLook, NewOptions, Source, SourceR
 use serde_json::{Value, json};
 
 use crate::chain::rung_reasons;
+use crate::config::Settings;
 use crate::ground::Ground;
 
 /// The longest the create route holds a look's answer open (`docs/api.md`, 「Limits」); the call reads the look
@@ -22,17 +23,52 @@ const PICTURE_TYPES: [&str; 4] = ["image/png", "image/jpeg", "image/gif", "image
 /// The largest picture an answer carries: one whose base64 fits in the 5 MB a model's API takes for one picture.
 const PICTURE_CEILING: u64 = 5 * 1024 * 1024 / 4 * 3;
 
-/// A source as a word names it: an address where it is one, else a path on this machine, made absolute and
-/// judged by the ground of the hand that named it (`docs/api.md`, 「What a caller asks」). A path beyond that
-/// ground is refused before any look is made, in the one sentence that says nothing of the file.
-pub fn source_ref(ground: &Ground, word: &str) -> Result<SourceRef, String> {
-  if word.starts_with("https://")
+/// Whether a source word is an address the server fetches — an `https` or `http` address, or a video page —
+/// rather than a path on this machine. A word that is an address opens no folder, so a call naming only
+/// addresses is answered with no ground of the caller's and asks the receiver nothing.
+pub fn is_address(word: &str) -> bool {
+  word.starts_with("https://")
     || word.starts_with("http://")
     || word.contains("youtube.com")
     || word.contains("youtu.be")
-  {
+}
+
+/// The ground a command's sources are judged against: the folders the receiver answers for the hand this
+/// command is run by, read only where a source is a path on this machine. A command naming only addresses opens
+/// no folder and is answered with no ground, asking the receiver nothing.
+pub async fn ground_for(words: &[String], settings: &Settings) -> Result<Option<Ground>, String> {
+  if words.iter().any(|word| !is_address(word)) {
+    Ok(Some(Ground::of(None, settings).await?))
+  } else {
+    Ok(None)
+  }
+}
+
+/// The ground a tool call's source is judged against: the folders the receiver answers for the hand the call
+/// comes from, read only where the call names a path on this machine. A call naming only an address opens no
+/// folder and is answered with no ground, asking the receiver nothing.
+pub async fn ground_of_call(call: &Value, settings: &Settings) -> Result<Option<Ground>, String> {
+  let names_a_path = call["arguments"]["path"].as_str().is_some_and(|word| !is_address(word));
+
+  if names_a_path {
+    Ok(Some(Ground::of(call.get("session"), settings).await?))
+  } else {
+    Ok(None)
+  }
+}
+
+/// A source as a word names it: an address where it is one, else a path on this machine, made absolute and
+/// judged by the ground of the hand that named it (`docs/api.md`, 「What a caller asks」). A path beyond that
+/// ground is refused before any look is made, in the one sentence that says nothing of the file. A call that
+/// names no path is handed no ground; a path word met with no ground is refused as no file to look at.
+pub fn source_ref(ground: Option<&Ground>, word: &str) -> Result<SourceRef, String> {
+  if is_address(word) {
     return Ok(SourceRef::Url { url: word.into() });
   }
+
+  let Some(ground) = ground else {
+    return Err(format!("the source {} is no file to look at", word));
+  };
 
   Ok(SourceRef::Path {
     path: ground.resolved(word)?,
@@ -77,10 +113,11 @@ pub fn asks_hand_off(mode: Mode, session: &Value) -> bool {
 }
 
 /// The tool result of one call, as the tool host hands it: the entry, its arguments and the session record.
-/// Whom the call comes from is read before its source is named to the service, so a call reaching for a file
-/// of somebody else's is refused without a look being made, and a call whose ground cannot be read is refused
-/// too rather than let reach every path.
-pub async fn answer(call: &Value, client: &EyeClient, ground: &Ground) -> Value {
+/// Whom the call comes from is read before its source is named to the service, and only where the call names a
+/// path on this machine, so a call reaching for a file of somebody else's is refused without a look being made,
+/// a call whose ground cannot be read is refused too rather than let reach every path, and a call naming only
+/// an address is answered with no ground of the caller's.
+pub async fn answer(call: &Value, client: &EyeClient, ground: Option<&Ground>) -> Value {
   let look = match asked(ground, call) {
     Ok(new) => new,
     Err(why) => return refusal(&why),
@@ -100,7 +137,7 @@ pub fn refusal(why: &str) -> Value {
 }
 
 /// The look a call asks for, or why the call asks for none.
-fn asked(ground: &Ground, call: &Value) -> Result<NewLook, String> {
+fn asked(ground: Option<&Ground>, call: &Value) -> Result<NewLook, String> {
   let kind = call["kind"].as_str().unwrap_or_default();
   if kind != "call" {
     return Err(format!("this tool answers a call alone, not {kind}"));
@@ -160,7 +197,7 @@ async fn ended(client: &EyeClient, new: &NewLook) -> Result<Look, String> {
 }
 
 /// The tool result an ended look answers: its answer, the material where it was handed off, or why it failed.
-fn ended_answer(ground: &Ground, look: &Look) -> Value {
+fn ended_answer(ground: Option<&Ground>, look: &Look) -> Value {
   if look.state != "done" {
     let why = look.error.clone().unwrap_or_else(|| look.state.clone());
     return refusal(&format!("the look ended {}: {why}", look.state));
@@ -175,7 +212,7 @@ fn ended_answer(ground: &Ground, look: &Look) -> Value {
 
 /// A handed-off look's material, as the agent opens it: the question, each source by its path or address,
 /// every rung's reason, and each picture small enough to send as an image piece.
-fn material(ground: &Ground, look: &Look) -> Vec<Value> {
+fn material(ground: Option<&Ground>, look: &Look) -> Vec<Value> {
   let mut text = String::from(
     "No backend of the vision unit answered this look, so it is handed to you: open the sources below \
      yourself and answer the question.\n\n",
@@ -207,13 +244,15 @@ fn source_named(source: &Source) -> String {
 
 /// A picture at a path as an image piece, where a model's API takes its type and its size. The path is one
 /// this very call named and had judged against its own ground when the look was made, and it is opened again
-/// by the same ground here: measured and read by no other hand.
-fn picture(ground: &Ground, source: &Source) -> Option<Value> {
+/// by the same ground here: measured and read by no other hand. A source that is an address carries no picture
+/// of this machine, and a call handed no ground opens none.
+fn picture(ground: Option<&Ground>, source: &Source) -> Option<Value> {
   let media = source.media_type.as_deref()?;
   if source.kind != "path" || !PICTURE_TYPES.contains(&media) {
     return None;
   }
   let path = source.path.as_deref()?;
+  let ground = ground?;
   if ground.measure(path).ok()? > PICTURE_CEILING {
     return None;
   }

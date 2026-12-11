@@ -7,14 +7,16 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use axum::body::Body;
-use axum::extract::Request;
+use axum::extract::{Query, Request};
 use axum::http::StatusCode;
 use axum::routing::{any, get};
 use axum::{Json, Router};
 use bmo_eye_client::EyeClient;
 use eye_server::config::Settings;
 use eye_server::ground::{Ground, OUTSIDE};
+use eye_server::tool::{ground_for, ground_of_call};
 use serde_json::{Value, json};
+use std::collections::HashMap;
 
 const MINE: &[u8] = b"mine";
 const PRIVATE: &[u8] = b"the owner's file";
@@ -28,6 +30,12 @@ struct Scratch {
 
 impl Scratch {
   fn new(name: &str) -> Self {
+    // A turn of the agent running these tests names its own agent in the environment, which a call reads
+    // before its record does: every test here names its agent by its record, so none is left standing.
+    static CLEAN: std::sync::Once = std::sync::Once::new();
+    // SAFETY: done once, before any test of this file reads the variable.
+    CLEAN.call_once(|| unsafe { std::env::remove_var("BMO_TURN_AGENT") });
+
     let made = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("eye-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&made);
     std::fs::create_dir_all(&made).unwrap();
@@ -89,26 +97,48 @@ fn word(path: &Path) -> String {
   path.to_string_lossy().into_owned()
 }
 
-/// A receiver answering the acting-account route with `answer`, and every supervisor it was asked for.
-async fn receiver(answer: Value) -> (String, Arc<Mutex<Vec<String>>>) {
-  let asked: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
-  let held = answer;
+/// A stand-in receiver answering `GET /acting-ground` as the real one does: `answer` is given the supervisor
+/// the call names, and the receiver hands back its status and body. Every supervisor asked is kept, `None` for
+/// a call naming none.
+async fn receiver_by(
+  answer: impl Fn(Option<&str>) -> (StatusCode, Value) + Clone + Send + Sync + 'static,
+) -> (String, Arc<Mutex<Vec<Option<String>>>>) {
+  let asked: Arc<Mutex<Vec<Option<String>>>> = Arc::new(Mutex::new(Vec::new()));
   let recorder = asked.clone();
   let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
   let address = format!("http://{}", listener.local_addr().unwrap());
-  let route = get(move || {
-    let (held, recorder) = (held.clone(), recorder.clone());
+  let route = get(move |Query(query): Query<HashMap<String, String>>| {
+    let (answer, recorder) = (answer.clone(), recorder.clone());
     async move {
-      recorder.lock().unwrap().push("asked".to_owned());
-      Json(held)
+      let supervisor = query.get("supervisor").cloned();
+      let (status, body) = answer(supervisor.as_deref());
+      recorder.lock().unwrap().push(supervisor);
+      (status, Json(body))
     }
   });
 
   tokio::spawn(async move {
-    axum::serve(listener, Router::new().route("/acting-account", route)).await.unwrap()
+    axum::serve(listener, Router::new().route("/acting-ground", route)).await.unwrap()
   });
 
   (address, asked)
+}
+
+/// The refusal the receiver answers a call naming no agent.
+fn no_agent() -> (StatusCode, Value) {
+  (
+    StatusCode::CONFLICT,
+    json!({ "error": "no-agent: a call naming no agent acts as no account" }),
+  )
+}
+
+/// A stand-in receiver answering every named supervisor `answer`, and a call naming none as the real one does.
+async fn receiver(answer: Value) -> (String, Arc<Mutex<Vec<Option<String>>>>) {
+  receiver_by(move |supervisor| match supervisor {
+    Some(_) => (StatusCode::OK, answer.clone()),
+    None => no_agent(),
+  })
+  .await
 }
 
 /// The record of a turn of `agent`, standing for an account.
@@ -247,8 +277,8 @@ async fn a_turns_ground_is_read_off_the_receiver_and_holds_it_to_its_own_folders
   );
   assert_eq!(
     *asked.lock().unwrap(),
-    ["asked".to_owned()].to_vec(),
-    "the ground is asked once per call"
+    [Some("agent-a".to_owned())],
+    "the ground is asked once per call, for the turn's agent"
   );
 }
 
@@ -279,7 +309,8 @@ async fn a_resident_programs_turn_is_read_off_the_run_its_place_names() {
   assert_eq!(ground.resolved(&word(&scratch.private())).expect_err("no ground of its own"), OUTSIDE);
   assert_eq!(asked.lock().unwrap().len(), 1);
 
-  // A person's turn at the program names no agent's turn, so the account's ground is not read.
+  // A person's turn at the program names no agent's turn, so the receiver is asked for no supervisor, and it
+  // answers none.
   std::fs::write(
     place.join("run.json"),
     json!({ "person": true, "env": { "BMO_TURN_AGENT": "agent-a" } }).to_string(),
@@ -289,7 +320,8 @@ async fn a_resident_programs_turn_is_read_off_the_run_its_place_names() {
     .await
     .expect_err("a person's turn names none");
 
-  assert!(person.contains("names no agent's turn"), "{person}");
+  assert!(person.contains("no-agent"), "{person}");
+  assert_eq!(asked.lock().unwrap().last(), Some(&None), "the receiver was asked for no supervisor");
 }
 
 #[tokio::test]
@@ -315,15 +347,11 @@ async fn a_runs_marker_and_a_step_without_a_record_hold_no_exception_of_their_ow
     OUTSIDE
   );
 
-  // A step of the command, carrying no record at all, is answered for no supervisor — the account the
-  // receiver stands the deployment's own hand under — and judged by the folders that answer.
-  let command = Ground::of(None, &scratch.settings()).await.unwrap();
+  // A step of the command, carrying no record at all, names no agent and is refused by the receiver's own
+  // answer: no hand of its own keeps the machine whole.
+  let command = Ground::of(None, &scratch.settings()).await.expect_err("no agent is no ground");
 
-  assert_eq!(command.read(&word(&scratch.mine())).unwrap(), MINE);
-  assert_eq!(
-    command.resolved(&word(&scratch.private())).expect_err("no record reaches nothing"),
-    OUTSIDE
-  );
+  assert!(command.contains("ground-unknown") && command.contains("no-agent"), "{command}");
 
   // A hand naming an agent's turn but carrying no account is still a turn's: the receiver answers whose it is.
   let shell =
@@ -339,11 +367,8 @@ async fn a_ground_that_cannot_be_read_refuses_the_call_rather_than_reaching_ever
   let scratch = Scratch::new("unknown");
   let settings = scratch.settings();
 
-  // The record acts for an account but stands in no agent's turn, so whose folders are its own is unanswered.
-  let no_turn = Ground::of(Some(&turn(None)), &settings).await.expect_err("no agent names no ground");
-  assert!(no_turn.contains("names no agent's turn"), "{no_turn}");
-
-  let (answered, _) = receiver(json!({ "account": ACCOUNT, "administrator": false, "folders": [] })).await;
+  let (answered, _) =
+    receiver(json!({ "subject": "user:88", "administrator": false, "folders": [] })).await;
   scratch.keeps_receiver(&answered);
   let no_folders = Ground::of(Some(&turn(Some("agent-a"))), &settings)
     .await
@@ -358,7 +383,7 @@ async fn a_ground_that_cannot_be_read_refuses_the_call_rather_than_reaching_ever
     axum::serve(
       listener,
       Router::new().route(
-        "/acting-account",
+        "/acting-ground",
         any(|| async { (StatusCode::FORBIDDEN, Json(json!({ "error": "the supervisor is unknown" }))) }),
       ),
     )
@@ -411,13 +436,13 @@ async fn a_call_reaching_for_a_file_of_somebody_else_makes_no_look() {
     })
   };
 
-  let beyond = eye_server::tool::answer(&call(&scratch.private()), &client, &scratch.own()).await;
+  let beyond = eye_server::tool::answer(&call(&scratch.private()), &client, Some(&scratch.own())).await;
 
   assert_eq!(beyond["isError"], true, "{beyond}");
   assert_eq!(beyond["content"][0]["text"].as_str().unwrap(), format!("bmo-eye: {OUTSIDE}"));
   assert!(asked.lock().unwrap().is_empty(), "a refused source never reaches the service");
 
-  let own = eye_server::tool::answer(&call(&scratch.mine()), &client, &scratch.own()).await;
+  let own = eye_server::tool::answer(&call(&scratch.mine()), &client, Some(&scratch.own())).await;
 
   assert_eq!(
     *asked.lock().unwrap(),
@@ -430,4 +455,256 @@ async fn a_call_reaching_for_a_file_of_somebody_else_makes_no_look() {
       .is_some_and(|text| text.starts_with("bmo-eye: the service:")),
     "{own}"
   );
+}
+
+#[tokio::test]
+async fn a_call_naming_only_an_address_is_answered_with_no_ground_of_the_callers() {
+  let asked: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+  let recorder = asked.clone();
+  let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+  let address = format!("http://{}", listener.local_addr().unwrap());
+
+  // The service records the look it is asked for. A call naming only an address opens no folder, so it is
+  // answered with no ground of the caller's and reaches the service without the receiver being asked.
+  let record = any(move |request: Request<Body>| {
+    let recorder = recorder.clone();
+    async move {
+      recorder.lock().unwrap().push(request.uri().path().to_owned());
+      StatusCode::INTERNAL_SERVER_ERROR
+    }
+  });
+
+  tokio::spawn(async move { axum::serve(listener, Router::new().route("/looks", record)).await.unwrap() });
+
+  let client = EyeClient::new(&address).with_token("a-token");
+  let call = json!({
+    "protocol": 1,
+    "kind": "call",
+    "entry": "eye/see",
+    "arguments": { "path": "https://example.com/a.png", "question": "What is shown?" },
+    "session": turn(Some("agent-a")),
+  });
+
+  let answered = eye_server::tool::answer(&call, &client, None).await;
+
+  assert_eq!(
+    *asked.lock().unwrap(),
+    ["/looks".to_owned()],
+    "a call naming only an address reaches the service with no ground: {answered}"
+  );
+}
+
+#[tokio::test]
+async fn a_path_named_with_no_ground_is_refused_rather_than_reaching_the_service() {
+  let asked: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+  let recorder = asked.clone();
+  let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+  let address = format!("http://{}", listener.local_addr().unwrap());
+
+  let record = any(move |request: Request<Body>| {
+    let recorder = recorder.clone();
+    async move {
+      recorder.lock().unwrap().push(request.uri().path().to_owned());
+      StatusCode::INTERNAL_SERVER_ERROR
+    }
+  });
+
+  tokio::spawn(async move { axum::serve(listener, Router::new().route("/looks", record)).await.unwrap() });
+
+  let client = EyeClient::new(&address).with_token("a-token");
+  let call = json!({
+    "protocol": 1,
+    "kind": "call",
+    "entry": "eye/see",
+    "arguments": { "path": "/etc/hostname", "question": "What is shown?" },
+    "session": turn(Some("agent-a")),
+  });
+
+  // A path with no ground handed is refused as no file to look at, and the service is never asked.
+  let answered = eye_server::tool::answer(&call, &client, None).await;
+
+  assert_eq!(answered["isError"], true, "{answered}");
+  assert!(asked.lock().unwrap().is_empty(), "a path with no ground never reaches the service");
+}
+
+/// A stand-in receiver standing for the agents a deployment holds, each answered as the real one answers it:
+/// a supervisor of the owner's account, one of another account, an organisation unit's agent, a job's run, a
+/// supervisor of an administrator's account, and a call naming none.
+struct Hands {
+  scratch: Scratch,
+  address: String,
+  asked: Arc<Mutex<Vec<Option<String>>>>,
+  other: PathBuf,
+  unit: PathBuf,
+  workbench: PathBuf,
+}
+
+async fn hands(name: &str) -> Hands {
+  let scratch = Scratch::new(name);
+  let other = scratch.root.join("accounts/70/home");
+  let unit = scratch.root.join("units/5/work");
+  let workbench = scratch.root.join("workbench/job-run");
+
+  for folder in [&other, &unit, &workbench] {
+    std::fs::create_dir_all(folder).unwrap();
+    std::fs::write(folder.join("held.pdf"), folder.to_string_lossy().as_bytes()).unwrap();
+  }
+
+  let home = word(&scratch.home);
+  let (known, other_folder, unit_folder, bench) =
+    (home.clone(), word(&other), word(&unit), word(&workbench));
+  let (address, asked) = receiver_by(move |supervisor| match supervisor {
+    None => no_agent(),
+    Some("room-supervisor") => (
+      StatusCode::OK,
+      json!({ "supervisor": "room-supervisor", "subject": "user:88", "account": 88, "unit": null,
+              "administrator": false, "folders": [known] }),
+    ),
+    Some("other-supervisor") => (
+      StatusCode::OK,
+      json!({ "supervisor": "other-supervisor", "subject": "user:70", "account": 70, "unit": null,
+              "administrator": false, "folders": [other_folder] }),
+    ),
+    Some("unit-agent") => (
+      StatusCode::OK,
+      json!({ "supervisor": "unit-agent", "subject": "unit:5", "account": null, "unit": 5,
+              "administrator": false, "folders": [unit_folder] }),
+    ),
+    Some("job-run") => (
+      StatusCode::OK,
+      json!({ "supervisor": "job-run", "subject": "user:88", "account": 88, "unit": null,
+              "administrator": false, "folders": [bench, known] }),
+    ),
+    Some("admin-supervisor") => (
+      StatusCode::OK,
+      json!({ "supervisor": "admin-supervisor", "subject": "user:1", "account": 1, "unit": null,
+              "administrator": true, "folders": [known] }),
+    ),
+    Some(other) => (
+      StatusCode::NOT_FOUND,
+      json!({ "error": format!("unknown-supervisor: the agency registers no supervisor {other}") }),
+    ),
+  })
+  .await;
+
+  scratch.keeps_receiver(&address);
+
+  Hands {
+    scratch,
+    address,
+    asked,
+    other,
+    unit,
+    workbench,
+  }
+}
+
+#[tokio::test]
+async fn every_kind_of_hand_reaches_the_folders_the_receiver_answers_for_it_and_no_more() {
+  let hands = hands("hands").await;
+  let settings = hands.scratch.settings();
+  let _ = &hands.address;
+
+  // A supervisor of the owner's account: the account's home, and neither another account's nor a unit's.
+  let own = Ground::of(Some(&turn(Some("room-supervisor"))), &settings).await.unwrap();
+
+  assert_eq!(own.read(&word(&hands.scratch.mine())).unwrap(), MINE);
+  assert_eq!(own.resolved(&word(&hands.other.join("held.pdf"))).unwrap_err(), OUTSIDE);
+  assert_eq!(own.resolved(&word(&hands.unit.join("held.pdf"))).unwrap_err(), OUTSIDE);
+  assert!(
+    format!("{own:?}").contains("user:88"),
+    "the subject the receiver answered is kept: {own:?}"
+  );
+
+  // Another account's supervisor reaches its own folder and not the first account's.
+  let other = Ground::of(Some(&turn(Some("other-supervisor"))), &settings).await.unwrap();
+
+  assert!(other.resolved(&word(&hands.other.join("held.pdf"))).is_ok());
+  assert_eq!(other.resolved(&word(&hands.scratch.mine())).unwrap_err(), OUTSIDE);
+  assert!(format!("{other:?}").contains("user:70"), "{other:?}");
+
+  // An organisation unit's agent reaches the unit's folders, answered under the unit's subject.
+  let unit = Ground::of(Some(&json!({ "variables": { "BMO_TURN_AGENT": "unit-agent" } })), &settings)
+    .await
+    .unwrap();
+
+  assert!(unit.resolved(&word(&hands.unit.join("held.pdf"))).is_ok());
+  assert_eq!(unit.resolved(&word(&hands.scratch.mine())).unwrap_err(), OUTSIDE);
+  assert!(format!("{unit:?}").contains("unit:5"), "{unit:?}");
+
+  // A job's run reaches its workbench and the account's home it acts as, and nobody else's.
+  let job = Ground::of(Some(&turn(Some("job-run"))), &settings).await.unwrap();
+
+  assert!(job.resolved(&word(&hands.workbench.join("held.pdf"))).is_ok());
+  assert!(job.resolved(&word(&hands.scratch.mine())).is_ok());
+  assert_eq!(job.resolved(&word(&hands.other.join("held.pdf"))).unwrap_err(), OUTSIDE);
+
+  // An administrator's supervisor is answered like any other: the flag in the answer opens nothing.
+  let admin = Ground::of(Some(&turn(Some("admin-supervisor"))), &settings).await.unwrap();
+
+  assert!(admin.resolved(&word(&hands.scratch.mine())).is_ok());
+  assert_eq!(admin.resolved(&word(&hands.other.join("held.pdf"))).unwrap_err(), OUTSIDE);
+  assert_eq!(admin.resolved(&word(&hands.scratch.private())).unwrap_err(), OUTSIDE);
+
+  // A supervisor the receiver does not know is refused with the receiver's own words.
+  let unknown = Ground::of(Some(&turn(Some("stranger"))), &settings).await.expect_err("unknown");
+
+  assert!(
+    unknown.contains("ground-unknown") && unknown.contains("unknown-supervisor"),
+    "{unknown}"
+  );
+}
+
+#[tokio::test]
+async fn a_hand_naming_an_account_but_no_agent_is_asked_of_the_receiver_and_refused_by_its_answer() {
+  let hands = hands("no-agent").await;
+
+  // The record names an account and no agent. No rule of this unit refuses it before the receiver is asked;
+  // the receiver's answer does.
+  let refused = Ground::of(Some(&turn(None)), &hands.scratch.settings()).await.expect_err("no agent");
+
+  assert!(refused.contains("ground-unknown") && refused.contains("no-agent"), "{refused}");
+  assert_eq!(*hands.asked.lock().unwrap(), [None], "the receiver was asked, for no supervisor");
+}
+
+#[tokio::test]
+async fn the_receiver_is_asked_only_where_a_source_is_a_path_on_this_machine() {
+  let hands = hands("asks").await;
+  let settings = hands.scratch.settings();
+  let words = |list: &[&str]| list.iter().map(|word| (*word).to_owned()).collect::<Vec<_>>();
+  let call =
+    |path: &str| json!({ "arguments": { "path": path }, "session": turn(Some("room-supervisor")) });
+
+  // Addresses and video pages open no folder: no ground is read and the receiver is asked nothing.
+  let addresses = ["https://example.com/a.png", "http://example.com/b.png", "https://youtu.be/abc"];
+
+  assert!(ground_for(&words(&addresses), &settings).await.unwrap().is_none());
+
+  for address in addresses {
+    assert!(ground_of_call(&call(address), &settings).await.unwrap().is_none(), "{address}");
+  }
+
+  assert!(
+    ground_of_call(&json!({ "arguments": {}, "session": turn(Some("room-supervisor")) }), &settings)
+      .await
+      .unwrap()
+      .is_none()
+  );
+  assert!(hands.asked.lock().unwrap().is_empty(), "no address asked the receiver");
+
+  // A path on this machine asks the receiver once, for the turn's agent.
+  let path = word(&hands.scratch.mine());
+
+  assert!(ground_of_call(&call(&path), &settings).await.unwrap().is_some());
+  assert_eq!(*hands.asked.lock().unwrap(), [Some("room-supervisor".to_owned())]);
+
+  // One path among addresses is enough to ask: the command's step carries no record and names no agent, so
+  // the receiver is asked for none and refuses it.
+  let mixed = words(&["https://example.com/a.png", &path]);
+  let refused = ground_for(&mixed, &settings)
+    .await
+    .expect_err("a path among addresses reads the ground");
+
+  assert!(refused.contains("no-agent"), "{refused}");
+  assert_eq!(hands.asked.lock().unwrap().last(), Some(&None));
 }

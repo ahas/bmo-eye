@@ -96,11 +96,13 @@ An `upload` source's id is also taken as `upload_id`, the name some callers send
 where its bytes are a video file; a YouTube link and any other video page address are `url` sources,
 downloaded on the node with `yt-dlp` (`docs/modes.md`, 「watch: video」).
 
-**A `path` source is judged where it is named**, by the hand naming it and before any look is made. Every call
-reaches the folders that are the account it acts as's own and nothing else, and whose folders those are the
-receiver answers for the account the call acts as (bmo-receiver's `docs/room-files.md`, 「Tools that take a
-path」): the isolation home of the account, the work folder of each agent it owns, and the kept files, the
-pictures and the outbox of every room it stands in. No hand keeps the machine whole by an identity or a marker
+**A source is judged where it is named**, by the hand naming it and before any look is made. A source that is an
+`https` or `http` address, or a video page, the server fetches and it opens no folder, so a call naming only
+such addresses is answered with no ground of the caller's and asks the receiver nothing. A source that is a path
+on this machine reaches the folders that are the account the call acts as's own and nothing else, and whose
+folders those are the receiver answers for the account the call acts as (bmo-receiver's `docs/room-files.md`,
+「Tools that take a path」): the isolation home of the account, the work folder of each agent it owns, and the
+kept files, the pictures and the outbox of every room it stands in. No hand keeps the machine whole by an identity or a marker
 of its own: neither the administrator's account, nor a run the job runner holds, nor a step of the command run
 outside an agent's turn has a path opened by its own. The turn's agent is named by the run a resident program's
 place says is going, else by the record's variables, and a hand naming neither agent nor account is answered for
@@ -111,8 +113,8 @@ through a link are answered alike. The word is resolved to the place it stands f
 file the judgement passed is the file the look reads, and the source is recorded as that place.
 
 Reaching these routes at all takes the unit's token, which the deployment's own hand and the tool it places
-hold; the judgement above is what binds a turn's own call. A ground that cannot be read refuses the call rather
-than let reach every path.
+hold; the judgement above is what binds a call that names a path. A ground that cannot be read refuses a call
+that names a path rather than let reach every path; a call naming only an address is answered with no ground.
 
 **A look:**
 

@@ -113,8 +113,8 @@ modes beside them.
 | `bmo eye modes` | prints the chains and what stands behind each rung |
 
 A source of this machine named on the command is judged by the folders the receiver answers for the hand running
-it — the account's own ground, and a step whose ground cannot be read is refused — as `docs/api.md`, 「What a
-caller asks」 states.
+it — the account's own ground, and a step whose ground cannot be read is refused — while a source that is an
+address opens no folder and is answered with no ground, as `docs/api.md`, 「What a caller asks」 states.
 
 `--json` prints the member or the page exactly as the API answers it; `--format`, `--fps`, `--max-frames`,
 `--pages`, `--language` and `--max-tokens` carry the mode's options. `--max-tokens` is `read`'s alone, and

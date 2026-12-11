@@ -1,16 +1,16 @@
 //! Whom one call reaches on this machine, and the one opening of the source it names by path
 //! (docs/api.md, 「What a caller asks」).
 //!
-//! A call acting for an account reaches that account's own folders and nothing else: every path its sources
+//! A call reaches the folders its turn's agent stands on and nothing else: every path its sources
 //! name is judged by an opening beneath one of them, so the file judged is the file the look later reads,
 //! nothing outward is followed, a link laid inside a folder leads nowhere out and `..` climbs nothing. No
 //! hand keeps the machine whole by an identity or a marker of its own: the folders that are the caller's own
-//! are the ones the receiver answers for the account the call acts as, and a call whose ground cannot be read
-//! is refused rather than let reach every path.
+//! are the ones the receiver answers for the turn's agent from the relations it keeps, and a call whose ground
+//! cannot be read is refused rather than let reach every path.
 //!
 //! The opening is the base library's, the one every unit taking a caller's path stands on. What is held here
-//! is only the reading of whom a call acts as and the ask of whose folders those are, which the receiver
-//! answers for a turn's supervisor.
+//! is only the reading of the turn's agent and the ask of whose folders those are, which the receiver answers
+//! for a turn's supervisor.
 
 use std::collections::BTreeMap;
 use std::io::Read as _;
@@ -40,16 +40,21 @@ pub const OUTSIDE: &str = "path-outside: the path is not one of the caller's own
 
 /// Whom one call reaches on this machine: the folders that are the caller's own, and nothing else.
 pub struct Ground {
-  /// The folders the receiver answered for the account the call acts as. No folder is required to stand yet:
-  /// an answered folder says where the caller's work may be, and the opening of a path decides by walking
-  /// beneath it.
+  /// The relation store's subject the receiver answered the call's ground for (`user:<account>` or
+  /// `unit:<unit>`), where the call was asked of it.
+  subject: Option<String>,
+  /// The folders the receiver answered for that subject. No folder is required to stand yet: an answered
+  /// folder says where the caller's work may be, and the opening of a path decides by walking beneath it.
   folders: Vec<PathBuf>,
 }
 
 impl Ground {
   /// The standing of a call that reaches these folders and nothing else.
   pub fn own(folders: Vec<PathBuf>) -> Self {
-    Self { folders }
+    Self {
+      subject: None,
+      folders,
+    }
   }
 
   /// The standing of the hand the call comes from, read afresh for every call. `session` is the record the
@@ -57,22 +62,12 @@ impl Ground {
   /// alone.
   ///
   /// No hand keeps the machine whole by an identity or a marker of its own. The folders that are the caller's
-  /// own are the ones the receiver answers for the account the call acts as: a hand naming a turn's agent is
-  /// answered for that agent, and a hand naming neither agent nor account is answered for no supervisor, the
-  /// account the receiver stands the deployment's own hand under. A hand naming an account but no agent has no
-  /// supervisor the receiver can answer a ground for, and is refused. Nothing is opened before that answer has
-  /// been read, and a call whose ground cannot be read is refused rather than let reach every path.
+  /// own are the ones the receiver answers for the turn's agent, from the relations that name the agent's
+  /// account or organisation unit: a hand naming a turn's agent is answered for that agent, and a hand naming
+  /// none is asked of the receiver all the same and refused by its answer. Nothing is opened before that
+  /// answer has been read, and a call whose ground cannot be read is refused rather than let reach every path.
   pub async fn of(session: Option<&Value>, settings: &Settings) -> Result<Self, String> {
     let agent = variable(AGENT_VARIABLE, session);
-
-    // A hand naming an account but no agent's turn has no supervisor the receiver can answer a ground for.
-    if agent.is_none() && account(session).is_some() {
-      return Err(format!(
-        "ground-unknown: the call acts for account {} but names no agent's turn, so whose folders are its own \
-         cannot be read",
-        account(session).unwrap_or_default()
-      ));
-    }
 
     let (address, token) = receiver(settings).ok_or_else(|| {
       format!(
@@ -80,7 +75,9 @@ impl Ground {
          cannot be read; it stands in {RECEIVER_FILE} under the data root"
       )
     })?;
-    let answered = acting_account(&address, &token, agent.as_deref()).await?;
+    let answered = acting_ground(&address, &token, agent.as_deref()).await?;
+
+    let subject = answered.get("subject").and_then(Value::as_str).map(str::to_owned);
 
     let folders: Vec<PathBuf> = answered
       .get("folders")
@@ -96,7 +93,7 @@ impl Ground {
       );
     }
 
-    Ok(Self::own(folders))
+    Ok(Self { subject, folders })
   }
 
   /// Where the source a word names stands, judged for this call: the place it resolves to, answered for the
@@ -149,18 +146,7 @@ impl Ground {
 impl std::fmt::Debug for Ground {
   /// The folders the call reaches and nothing else: enough to say what a refused call was reaching for.
   fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-    out.debug_tuple("own").field(&self.folders).finish()
-  }
-}
-
-/// The account a call acts for, as the session record names it: none where it records no owner account.
-fn account(session: Option<&Value>) -> Option<String> {
-  let named = session?.get("ownerAccount")?;
-
-  match named {
-    Value::String(text) if !text.trim().is_empty() => Some(text.trim().to_owned()),
-    Value::Number(held) => Some(held.to_string()),
-    _ => None,
+    out.debug_tuple("own").field(&self.subject).field(&self.folders).finish()
   }
 }
 
@@ -279,16 +265,16 @@ fn env_file(path: &Path) -> BTreeMap<String, String> {
     .collect()
 }
 
-/// The account the receiver says a hand acts as, with the folders that are its own. A hand naming a turn's
-/// agent is answered for that agent; a hand naming none is answered for no supervisor, the account the
-/// receiver stands the deployment's own hand under. Nothing of the answer is read but the folders: no field
-/// of it opens a path of its own.
-async fn acting_account(address: &str, token: &str, agent: Option<&str>) -> Result<Value, String> {
+/// The subject the receiver says a hand acts as, with the folders that are its own. A hand naming a turn's
+/// agent is asked for that agent; a hand naming none is asked of the receiver with no supervisor, which
+/// refuses it. Nothing of the answer is read but the subject and the folders: no field of it opens a path of
+/// its own.
+async fn acting_ground(address: &str, token: &str, agent: Option<&str>) -> Result<Value, String> {
   let client = bmo_app_transport::client(address)
     .map_err(|why| format!("ground-unknown: the road to the receiver does not build: {why}"))?;
   let asked = match agent {
-    Some(name) => format!("{address}/acting-account?supervisor={}", url_escape(name)),
-    None => format!("{address}/acting-account"),
+    Some(name) => format!("{address}/acting-ground?supervisor={}", url_escape(name)),
+    None => format!("{address}/acting-ground"),
   };
   let answer = client
     .get(asked)
