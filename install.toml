@@ -25,6 +25,18 @@ build = true
 program = "bun"
 what = "Runs the jake hub's console, which carries a video's audio to the node that reads its speech; the Bun runtime from https://bun.sh."
 
+[[needs]]
+program = "pdftoppm"
+what = "Draws a document's pages as pictures and reads their text layers for scripts/transcribe.py; the poppler-utils package."
+
+[[needs]]
+program = "soffice"
+what = "Turns Word, Excel, PowerPoint and Hangul documents into PDF for scripts/transcribe.py; the libreoffice-core, libreoffice-writer, libreoffice-calc and libreoffice-impress packages."
+
+[[needs]]
+check = "dpkg -s libreoffice-h2orestart default-jre-headless >/dev/null 2>&1"
+what = "Lets LibreOffice open HWP and HWPX documents, which it does through a Java filter; the libreoffice-h2orestart and default-jre-headless packages."
+
 [[port]]
 name = "eye.server"
 number = 7435
