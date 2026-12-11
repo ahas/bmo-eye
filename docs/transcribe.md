@@ -267,7 +267,7 @@ Nodes n3 to n6, engine Strata strata-q4-lite-serve-0, model file `Qwen4-35B-A3B-
 A whole run over a stand-in of the owner's PC (31 documents, 301 pages, jake hub stood in by a local server that runs
 the same PowerShell commands) on commit 190071c, nodes n3 to n6, Strata strata-q4-lite-serve-0, model file
 `Qwen4-35B-A3B-Compact-abliterated-mlfix.strata`, two documents at a time: every document got its Markdown
-beside it (31 of 31, 6 of them naming unread pages), 259 pages were answered in one start and killed at 36;
+beside it (31 of 31, 6 of them naming unread pages), the first start was killed after 36 pages;
 the start after the kill asked 223 pages and none of the 36 (259 lines in the log, no page twice). The second
 start took 2.7 hours for 223 pages with 601 engine calls, 28 pages read twice, 17 by another way, 6 unread,
 381 corrections applied and 422 refused. The hosted way was asked on the unread pages and answered HTTP 402 (the
