@@ -1738,6 +1738,8 @@ def read_document(row: dict, pool: BackendPool | None, options: argparse.Namespa
     work = Path(tempfile.mkdtemp(prefix="eye-read-"))
 
     def keep(answer: dict) -> dict:
+        if answer.get("error") and answer.get("method") == "engine":
+            answer["unread_with"] = getattr(options, "engine_key", None)
         record["pages"].append(answer)
         hold(row, answer)
         # The record stands on disk after every page, so a run cut short asks no page it already answered.
@@ -1766,8 +1768,7 @@ def read_document(row: dict, pool: BackendPool | None, options: argparse.Namespa
             try:
                 keep(read_page_as_picture(row, page, source, work, pool, options))
             except ReadError as exc:
-                keep({"n": page["n"], "method": "engine", "text": "", "markers": {}, "error": str(exc),
-                      "unread_with": getattr(options, "engine_key", None)})
+                keep({"n": page["n"], "method": "engine", "text": "", "markers": {}, "error": str(exc)})
             except Exception as exc:  # one page must not cost the run its other pages
                 keep({"n": page["n"], "method": "engine", "text": "", "markers": {},
                       "error": f"{type(exc).__name__}: {exc}"})
