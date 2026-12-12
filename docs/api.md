@@ -28,12 +28,20 @@ common wire format」 and 「API design」).
   `after`.
 - Every failure is a non-2xx status with a body of `code` and `error`. A look that could not be answered
   is not a failure of the route: it is a member whose `state` is `failed` and whose `error` says why.
-- Every route takes `Authorization: Bearer <token>`. The token is the content of the settings' `token_file`,
+- Every route takes `Authorization: Bearer <token>`, or the key of a unit that holds the route's relation
+  (below). The token is the content of the settings' `token_file`,
   `eye/token` under the data root, which the server writes at its start where the file is missing, readable by
   its user alone: `sk-bmo-` followed by 64 hex digits of the system's random source, so a secret scan finds it by
   its prefix. A token written without the prefix keeps working, since the token is compared whole. It is rotated
   by removing the file and restarting the unit (`systemctl --user restart bmo-eye.service`), which writes a new
   one.
+- **Another unit comes under its own key.** The unit declares the relations of `relations.toml` to the account
+  service as it starts, under its identity key (`env/identity/eye.token` under the data root, made by the
+  deployment), and asks it about a bearer that is not the token: a read asks `viewer` and any other method
+  `editor`, on `eye/look:all` under `/looks`, `eye/upload:all` under `/uploads`, and `eye/health:root`,
+  `eye/mode:all` and `eye/event:all` for the other routes, which no line gives to another unit. The account
+  service is the one `WEB_ADDRESS` names with `WEB_TOKEN` or `WEB_TOKEN_FILE`, read from the environment or the
+  data root's `env/web.env`; with none, the token alone admits a call.
 
 ## Health
 
@@ -109,6 +117,9 @@ the job runner holds, nor the deployment's own call has a path opened by its own
 - The tool and the command name the agent of the turn they run in, read from the run a resident program's place
   says is going, else from the record's variables, and send it as `agent`. The server asks the receiver for that
   agent once for a look that names a path, and opens each path beneath the folders answered.
+- The hosted tool is the agency's call: it asks the receiver and calls this unit under the agency's identity key
+  where the data root holds one, and once more under the receiver's or the unit's token when that key is refused
+  with 401 or 403. The command and the server keep the tokens.
 - A look naming no agent is asked of the receiver all the same and refused by its `no-agent` answer, so a path it
   names opens no folder; an agent the receiver does not know is refused with its own words. Both answer `403`
   `ground-unknown`, as does a receiver that cannot be reached or answers no folder.
@@ -121,8 +132,8 @@ the job runner holds, nor the deployment's own call has a path opened by its own
 - The look keeps `subject`, the relation subject (`user:<account>` or `unit:<unit>`) the receiver answered the
   folders for. A look that named no path asks no receiver and keeps none.
 
-Reaching these routes at all takes the unit's token, which the deployment's own hand and the tool it places hold;
-the judgement above is what binds a source that is a path.
+Reaching these routes at all takes the unit's token, which the deployment's own hand holds, or a key that holds
+the route's relation; the judgement above is what binds a source that is a path.
 
 **A look:**
 
@@ -178,7 +189,8 @@ wrote; a page's own `truncated` says the same of that page.
 | Status | `code` | When |
 |---|---|---|
 | 400 | `bad-request` | The body or query is not the shape above, a mode is unknown, or an option is not the one the mode takes |
-| 401 | `unauthorized` | The token is missing or wrong |
+| 401 | `unauthorized` | No bearer, or a wrong one where no account service is named |
+| 403 | `forbidden` | The bearer is a key whose unit holds no relation for the route |
 | 403 | `ground-unknown` | A source is a path and the receiver answers no folder for the look's `agent`: none named, one unknown to it, or the receiver cannot be reached |
 | 403 | `path-outside` | A source is a path beyond the folders answered for the look's `agent` |
 | 404 | `not-found` | No look or upload of that id |
@@ -187,6 +199,7 @@ wrote; a page's own `truncated` says the same of that page.
 | 422 | `unsupported-source` | The mode takes no such source: an image in `watch`, a document that is not a PDF or an image in `read`, a `path` that is not absolute or names no file |
 | 500 | `failed` | A store call behind the route failed; `error` is the store's sentence |
 | 503 | `not-ready` | Its store cannot be read, so no look can be created; `Retry-After` says when to ask again |
+| 503 | `unchecked` | The account service could not be asked about a key |
 
 ## Uploads
 

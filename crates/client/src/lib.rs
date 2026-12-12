@@ -3,6 +3,8 @@
 //! One shape serves every mode and every backend: a look is a question put to a source set, and its answer
 //! records which backend of the chain answered and what every rung before it did.
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -540,12 +542,44 @@ pub struct Failure {
   pub error: String,
 }
 
+/// Sends `request` under `key` where one is given, and once more under `token`, or under nothing where there is
+/// none, when `callee` answers the key 401 or 403; the second answer stands, and `said` keeps the line telling
+/// so to one. With no key the request goes under the token.
+pub async fn send_keyed(
+  request: reqwest::RequestBuilder,
+  key: Option<&str>,
+  token: Option<&str>,
+  callee: &str,
+  said: &AtomicBool,
+) -> reqwest::Result<reqwest::Response> {
+  let under = |request: reqwest::RequestBuilder, bearer: Option<&str>| match bearer {
+    Some(bearer) => request.bearer_auth(bearer),
+    None => request,
+  };
+  let Some(key) = key else {
+    return under(request, token).send().await;
+  };
+  let again = request.try_clone();
+  let answer = request.bearer_auth(key).send().await?;
+
+  match again {
+    Some(again) if matches!(answer.status().as_u16(), 401 | 403) => {
+      if !said.swap(true, Ordering::Relaxed) {
+        eprintln!("bmo-eye: {callee} refused the key; asked again under the token");
+      }
+      under(again, token).send().await
+    }
+    _ => Ok(answer),
+  }
+}
+
 /// The unit's client, calling the routes `docs/api.md` states.
 #[derive(Debug, Clone)]
 pub struct EyeClient {
   base: String,
   http: reqwest::Client,
   token: Option<String>,
+  key: Option<String>,
 }
 
 impl EyeClient {
@@ -557,6 +591,7 @@ impl EyeClient {
       base,
       http,
       token: None,
+      key: None,
     }
   }
 
@@ -565,12 +600,22 @@ impl EyeClient {
     self
   }
 
+  /// The key each call is made under first, the token standing where the service refuses it.
+  pub fn with_key(mut self, key: impl Into<String>) -> EyeClient {
+    self.key = Some(key.into());
+    self
+  }
+
   fn req(&self, method: reqwest::Method, path: &str) -> reqwest::RequestBuilder {
-    let mut r = self.http.request(method, format!("{}{}", self.base, path));
-    if let Some(t) = &self.token {
-      r = r.bearer_auth(t);
-    }
-    r
+    self.http.request(method, format!("{}{}", self.base, path))
+  }
+
+  async fn sent(&self, request: reqwest::RequestBuilder) -> Result<reqwest::Response, String> {
+    static SAID: AtomicBool = AtomicBool::new(false);
+
+    send_keyed(request, self.key.as_deref(), self.token.as_deref(), "the vision unit", &SAID)
+      .await
+      .map_err(|e| e.to_string())
   }
 
   pub async fn health(&self) -> Result<Health, String> {
@@ -596,11 +641,7 @@ impl EyeClient {
   }
 
   pub async fn stop(&self, id: i64) -> Result<(), String> {
-    let r = self
-      .req(reqwest::Method::DELETE, &format!("/looks/{id}"))
-      .send()
-      .await
-      .map_err(|e| e.to_string())?;
+    let r = self.sent(self.req(reqwest::Method::DELETE, &format!("/looks/{id}"))).await?;
     if r.status().is_success() { Ok(()) } else { Err(r.text().await.unwrap_or_default()) }
   }
 
@@ -616,11 +657,7 @@ impl EyeClient {
   }
 
   pub async fn upload_bytes(&self, id: i64) -> Result<Vec<u8>, String> {
-    let r = self
-      .req(reqwest::Method::GET, &format!("/uploads/{id}/content"))
-      .send()
-      .await
-      .map_err(|e| e.to_string())?;
+    let r = self.sent(self.req(reqwest::Method::GET, &format!("/uploads/{id}/content"))).await?;
     if !r.status().is_success() {
       return Err(r.text().await.unwrap_or_default());
     }
@@ -628,7 +665,7 @@ impl EyeClient {
   }
 
   async fn call<T: serde::de::DeserializeOwned>(&self, r: reqwest::RequestBuilder) -> Result<T, String> {
-    let resp = r.send().await.map_err(|e| e.to_string())?;
+    let resp = self.sent(r).await?;
     let status = resp.status();
     let body = resp.text().await.map_err(|e| e.to_string())?;
     if !status.is_success() {

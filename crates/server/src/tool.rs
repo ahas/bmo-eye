@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 
 use crate::chain::rung_reasons;
 use crate::config::Settings;
-use crate::ground::{Ground, agent_of};
+use crate::ground::{Ground, HOST_NAMESPACE, agent_of};
 
 /// The longest the create route holds a look's answer open (`docs/api.md`, 「Limits」); the call reads the look
 /// again past it.
@@ -51,9 +51,20 @@ pub async fn ground_of_call(call: &Value, settings: &Settings) -> Result<Option<
   let names_a_path = call["arguments"]["path"].as_str().is_some_and(|word| !is_address(word));
 
   if names_a_path {
-    Ok(Some(Ground::of(call.get("session"), settings).await?))
+    Ok(Some(Ground::hosted(call.get("session"), settings).await?))
   } else {
     Ok(None)
+  }
+}
+
+/// The client the hosted tool calls its own service with: under the agency's key first where the data root
+/// holds one, the unit's token standing where that key is refused.
+pub fn client_of_call(settings: &Settings, token: String) -> EyeClient {
+  let client = EyeClient::new(format!("http://{}", settings.listen)).with_token(token);
+
+  match settings.identity_key(HOST_NAMESPACE) {
+    Some(key) => client.with_key(key),
+    None => client,
   }
 }
 

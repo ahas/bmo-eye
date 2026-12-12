@@ -297,4 +297,14 @@ impl Settings {
   pub fn root(&self) -> PathBuf {
     expand(&self.root)
   }
+
+  /// The platform's data root: the folder this unit's own root stands in.
+  pub fn data_root(&self) -> PathBuf {
+    self.root().parent().map(Path::to_path_buf).unwrap_or_default()
+  }
+
+  /// The key the unit `namespace` calls under, where the data root holds one.
+  pub fn identity_key(&self, namespace: &str) -> Option<String> {
+    bmo_chain::identity_key(&self.data_root(), namespace).ok()
+  }
 }

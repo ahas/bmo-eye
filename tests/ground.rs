@@ -973,3 +973,60 @@ async fn a_watch_of_a_path_reads_a_copy_of_the_bytes_the_judgement_passed_and_op
 
   let _ = std::fs::remove_dir_all(&bin);
 }
+
+// A receiver answering the agency's key `key_status` and any other bearer the account's folders, and the bearers
+// it was sent.
+async fn receiver_judging(scratch: &Scratch, key_status: StatusCode) -> Arc<Mutex<Vec<String>>> {
+  let asked: Arc<Mutex<Vec<String>>> = Arc::default();
+  let kept = asked.clone();
+  let folder = word(&scratch.home);
+  let route = get(move |headers: axum::http::HeaderMap| {
+    let bearer = headers["authorization"].to_str().unwrap().to_owned();
+    kept.lock().unwrap().push(bearer.clone());
+    let answered = if bearer == "Bearer key-agency" && !key_status.is_success() {
+      (key_status, Json(json!({ "error": "no" })))
+    } else {
+      (StatusCode::OK, Json(json!({ "subject": "user:88", "folders": [folder] })))
+    };
+    async move { answered }
+  });
+  let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+  let address = format!("http://{}", listener.local_addr().unwrap());
+  tokio::spawn(async move {
+    axum::serve(listener, Router::new().route("/acting-ground", route)).await.unwrap()
+  });
+  scratch.keeps_receiver(&address);
+  std::fs::create_dir_all(scratch.root.join("env/identity")).unwrap();
+  std::fs::write(scratch.root.join("env/identity/agency.token"), "key-agency\n").unwrap();
+  asked
+}
+
+#[tokio::test]
+async fn the_hosted_tool_asks_the_receiver_under_the_agencys_key_and_the_command_under_its_token() {
+  let call = |scratch: &Scratch| json!({ "arguments": { "path": word(&scratch.mine()) }, "session": turn(Some("agent-a")) });
+  let token = "Bearer a#token$value";
+  for (name, status, sent) in [
+    ("key-taken", StatusCode::OK, vec!["Bearer key-agency"]),
+    ("key-401", StatusCode::UNAUTHORIZED, vec!["Bearer key-agency", token]),
+    ("key-403", StatusCode::FORBIDDEN, vec!["Bearer key-agency", token]),
+  ] {
+    let scratch = Scratch::new(name);
+    let asked = receiver_judging(&scratch, status).await;
+
+    let ground = ground_of_call(&call(&scratch), &scratch.settings()).await.unwrap().unwrap();
+
+    assert_eq!(ground.subject(), Some("user:88"), "{name}");
+    assert_eq!(*asked.lock().unwrap(), sent, "{name}");
+  }
+
+  let scratch = Scratch::new("key-409");
+  let asked = receiver_judging(&scratch, StatusCode::CONFLICT).await;
+  ground_of_call(&call(&scratch), &scratch.settings())
+    .await
+    .expect_err("the second answer is never asked");
+  assert_eq!(*asked.lock().unwrap(), ["Bearer key-agency"]);
+
+  asked.lock().unwrap().clear();
+  Ground::of(Some(&turn(Some("agent-a"))), &scratch.settings()).await.unwrap();
+  assert_eq!(*asked.lock().unwrap(), [token], "the command keeps the receiver's token");
+}

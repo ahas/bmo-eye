@@ -10,12 +10,14 @@
 //!
 //! The opening is the base library's, the one every unit taking a caller's path stands on. What is held here
 //! is only the reading of the turn's agent and the ask of whose folders those are, which the receiver answers
-//! for a turn's supervisor.
+//! for a turn's supervisor. The hosted tool asks it under the agency's key first, as the call is the agency's.
 
 use std::collections::BTreeMap;
 use std::io::Read as _;
 use std::path::{Component, Path, PathBuf};
+use std::sync::atomic::AtomicBool;
 
+use bmo_eye_client::send_keyed;
 use serde_json::Value;
 
 use crate::config::Settings;
@@ -29,6 +31,9 @@ const AGENT_VARIABLE: &str = "BMO_TURN_AGENT";
 const RECEIVER_FILE: &str = "env/receiver.env";
 const RECEIVER_ADDRESS: &str = "RECEIVER_ADDRESS";
 const RECEIVER_TOKEN: &str = "RECEIVER_TOKEN";
+
+/// The unit whose key the hosted tool's calls are made under: the one that runs it.
+pub const HOST_NAMESPACE: &str = "agency";
 
 /// The one sentence answering every path the caller's ground does not reach. It says nothing of the file, so a
 /// path that stands and one that does not are answered alike, and so is a path that runs out of the ground
@@ -70,13 +75,30 @@ impl Ground {
   /// The standing of a hand naming `agent`, or naming none, asked of the receiver. The service reaches it with
   /// the agent a look names, since it holds no turn of its own.
   pub async fn asked(agent: Option<&str>, settings: &Settings) -> Result<Self, String> {
-    let (address, token) = receiver(settings).ok_or_else(|| {
+    Self::read_off_receiver(agent, None, settings).await
+  }
+
+  /// The standing of a call of the hosted tool, asked of the receiver under the agency's key where the data
+  /// root holds one.
+  pub async fn hosted(session: Option<&Value>, settings: &Settings) -> Result<Self, String> {
+    let key = settings.identity_key(HOST_NAMESPACE);
+
+    Self::read_off_receiver(agent_of(session).as_deref(), key, settings).await
+  }
+
+  async fn read_off_receiver(
+    agent: Option<&str>,
+    key: Option<String>,
+    settings: &Settings,
+  ) -> Result<Self, String> {
+    let named = receiver(settings).filter(|(_, token)| token.is_some() || key.is_some());
+    let (address, token) = named.ok_or_else(|| {
       format!(
         "ground-unknown: the receiver is named nowhere this call reads, so whose folders are the caller's own \
          cannot be read; it stands in {RECEIVER_FILE} under the data root"
       )
     })?;
-    let answered = acting_ground(&address, &token, agent).await?;
+    let answered = acting_ground(&address, key.as_deref(), token.as_deref(), agent).await?;
 
     let subject = answered.get("subject").and_then(Value::as_str).map(str::to_owned);
 
@@ -228,7 +250,7 @@ fn norm(path: &Path) -> PathBuf {
 /// The receiver's boundary, as a call finds it: the environment names it, else the env file under the data
 /// root does, which the receiver writes as it is deployed. The data root is the folder this unit's own root
 /// stands in, and no other place is looked in.
-fn receiver(settings: &Settings) -> Option<(String, String)> {
+fn receiver(settings: &Settings) -> Option<(String, Option<String>)> {
   let kept = settings
     .root()
     .parent()
@@ -242,13 +264,13 @@ fn receiver(settings: &Settings) -> Option<(String, String)> {
       .filter(|value| !value.is_empty())
   };
 
-  Some((named(RECEIVER_ADDRESS)?, named(RECEIVER_TOKEN)?))
+  Some((named(RECEIVER_ADDRESS)?, named(RECEIVER_TOKEN)))
 }
 
 /// The values of a `KEY=value` file, each line's key taken before its first `=` and its value after it as it
 /// stands: a value holding a `#`, a quote or a `$` is a token, not a directive, so no dotenv reading is put
 /// over it. A file that does not stand names nothing.
-fn env_file(path: &Path) -> BTreeMap<String, String> {
+pub(crate) fn env_file(path: &Path) -> BTreeMap<String, String> {
   let Ok(text) = std::fs::read_to_string(path) else {
     return BTreeMap::new();
   };
@@ -265,17 +287,21 @@ fn env_file(path: &Path) -> BTreeMap<String, String> {
 /// agent is asked for that agent; a hand naming none is asked of the receiver with no supervisor, which
 /// refuses it. Nothing of the answer is read but the subject and the folders: no field of it opens a path of
 /// its own.
-async fn acting_ground(address: &str, token: &str, agent: Option<&str>) -> Result<Value, String> {
+async fn acting_ground(
+  address: &str,
+  key: Option<&str>,
+  token: Option<&str>,
+  agent: Option<&str>,
+) -> Result<Value, String> {
+  static SAID: AtomicBool = AtomicBool::new(false);
+
   let client = bmo_app_transport::client(address)
     .map_err(|why| format!("ground-unknown: the road to the receiver does not build: {why}"))?;
   let asked = match agent {
     Some(name) => format!("{address}/acting-ground?supervisor={}", url_escape(name)),
     None => format!("{address}/acting-ground"),
   };
-  let answer = client
-    .get(asked)
-    .bearer_auth(token)
-    .send()
+  let answer = send_keyed(client.get(asked), key, token, "the receiver", &SAID)
     .await
     .map_err(|why| format!("ground-unknown: the receiver did not answer: {why}"))?;
   let status = answer.status();

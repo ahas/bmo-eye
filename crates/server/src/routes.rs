@@ -17,6 +17,7 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 use sha2::Digest as _;
 
+use crate::admission::{Account, NAMESPACE, need_of};
 use crate::chain::{Chain, modes};
 use crate::config::{Settings, expand};
 use crate::ground::Ground;
@@ -30,6 +31,8 @@ pub struct App {
   pub store: Store,
   pub token: Arc<String>,
   pub pool: Arc<NodePool>,
+  /// The account service that answers for a unit's key; with none, the token alone admits a call.
+  pub account: Option<Account>,
 }
 
 /// The largest upload of a picture or a document.
@@ -64,17 +67,31 @@ async fn auth(
   req: axum::extract::Request,
   next: axum::middleware::Next,
 ) -> Response {
-  let ok = req
+  let presented = req
     .headers()
     .get(axum::http::header::AUTHORIZATION)
     .and_then(|v| v.to_str().ok())
     .and_then(|v| v.strip_prefix("Bearer "))
-    .map(|t| t == app.token.as_str())
-    .unwrap_or(false);
-  if !ok {
-    return failure(StatusCode::UNAUTHORIZED, "unauthorized", "the token is missing or wrong");
+    .map(str::to_owned);
+  let unauthorized = || failure(StatusCode::UNAUTHORIZED, "unauthorized", "the token is missing or wrong");
+  let Some(presented) = presented else { return unauthorized() };
+  if presented == app.token.as_str() {
+    return next.run(req).await;
   }
-  next.run(req).await
+  let Some(account) = &app.account else { return unauthorized() };
+  let need = need_of(req.method(), req.uri().path());
+  match account.holds(&presented, need).await {
+    Ok(true) => next.run(req).await,
+    Ok(false) => failure(StatusCode::FORBIDDEN, "forbidden", "the key holds no relation for this route"),
+    Err(why) => {
+      eprintln!("bmo-eye: a key could not be judged: {why}");
+      failure(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "unchecked",
+        "the account service could not be asked about the key",
+      )
+    }
+  }
 }
 
 pub fn failure(status: StatusCode, code: &str, error: impl Into<String>) -> Response {
@@ -597,7 +614,8 @@ pub async fn run_look(app: Arc<App>, id: i64, ground: Option<Ground>) {
 
 async fn prepare_and_answer(app: &Arc<App>, look: &Look, mode: Mode, ground: Option<&Ground>) -> Outcome {
   let settings = &app.settings;
-  let question = crate::english::question(&settings.gate, &look.question, look.id).await;
+  let key = settings.identity_key(NAMESPACE);
+  let question = crate::english::question(&settings.gate, key.as_deref(), &look.question, look.id).await;
   let _registered: Vec<SourceRef> = look
     .sources
     .iter()

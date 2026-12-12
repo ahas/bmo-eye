@@ -9,7 +9,7 @@
             }
           }
         },
-        "description": "A failure, in the common error shape. The codes:\n- `bad-request` (400): the body or query is not the shape the route takes, a mode is unknown, or an option is not the one the mode takes\n- `unauthorized` (401): the bearer token is missing or wrong\n- `ground-unknown` (403): the receiver answered no folder for the agent the look names, so a path source is refused\n- `path-outside` (403): the path is not beneath the folders answered for the agent the look names\n- `not-found` (404): no look or upload of that id\n- `no-route` (404): no route answers this method and path\n- `too-large` (413): an upload over the ceiling, or more sources than the route takes\n- `unsupported-source` (422): the mode takes no such source\n- `failed` (500): a store call behind the route failed; the sentence is the store's\n- `not-ready` (503): its store cannot be read, so no look can be created; `Retry-After` says when to ask again"
+        "description": "A failure, in the common error shape. The codes:\n- `bad-request` (400): the body or query is not the shape the route takes, a mode is unknown, or an option is not the one the mode takes\n- `unauthorized` (401): the bearer token is missing or wrong\n- `forbidden` (403): the bearer is a key whose unit holds no relation for the route\n- `ground-unknown` (403): the receiver answered no folder for the agent the look names, so a path source is refused\n- `path-outside` (403): the path is not beneath the folders answered for the agent the look names\n- `not-found` (404): no look or upload of that id\n- `no-route` (404): no route answers this method and path\n- `too-large` (413): an upload over the ceiling, or more sources than the route takes\n- `unsupported-source` (422): the mode takes no such source\n- `failed` (500): a store call behind the route failed; the sentence is the store's\n- `not-ready` (503): its store cannot be read, so no look can be created; `Retry-After` says when to ask again\n- `unchecked` (503): the account service could not be asked about the key"
       }
     },
     "schemas": {
@@ -904,6 +904,8 @@
         ],
         "x-codes": [
           "unauthorized",
+          "forbidden",
+          "unchecked",
           "bad-request"
         ]
       }
@@ -931,7 +933,9 @@
           "health"
         ],
         "x-codes": [
-          "unauthorized"
+          "unauthorized",
+          "forbidden",
+          "unchecked"
         ]
       }
     },
@@ -1007,6 +1011,8 @@
         ],
         "x-codes": [
           "unauthorized",
+          "forbidden",
+          "unchecked",
           "bad-request",
           "failed"
         ]
@@ -1058,6 +1064,8 @@
         ],
         "x-codes": [
           "unauthorized",
+          "forbidden",
+          "unchecked",
           "bad-request",
           "ground-unknown",
           "path-outside",
@@ -1097,6 +1105,8 @@
         ],
         "x-codes": [
           "unauthorized",
+          "forbidden",
+          "unchecked",
           "bad-request",
           "not-found",
           "no-route"
@@ -1136,6 +1146,8 @@
         ],
         "x-codes": [
           "unauthorized",
+          "forbidden",
+          "unchecked",
           "bad-request",
           "not-found",
           "no-route"
@@ -1168,7 +1180,9 @@
           "modes"
         ],
         "x-codes": [
-          "unauthorized"
+          "unauthorized",
+          "forbidden",
+          "unchecked"
         ]
       }
     },
@@ -1208,6 +1222,8 @@
         ],
         "x-codes": [
           "unauthorized",
+          "forbidden",
+          "unchecked",
           "bad-request",
           "too-large",
           "unsupported-source",
@@ -1243,6 +1259,8 @@
         ],
         "x-codes": [
           "unauthorized",
+          "forbidden",
+          "unchecked",
           "bad-request",
           "not-found",
           "no-route",
@@ -1308,6 +1326,8 @@
         ],
         "x-codes": [
           "unauthorized",
+          "forbidden",
+          "unchecked",
           "bad-request",
           "not-found",
           "no-route"

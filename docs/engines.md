@@ -127,6 +127,9 @@ route (bmo-gate's `docs/api.md`, 「Translations」) with English as its languag
 its parts stand in another language and puts those into English. The call is bounded at two minutes, since the
 gate's translator works through a queue.
 
+The gate is asked under the unit's identity key where the data root holds one, and once more under the gate's
+token when it refuses that key with 401 or 403; with no key, under the token.
+
 - **What goes on:** the gate's whole reading; a reading it could render only in part, as it answered it; and
   the question as written where the settings name no gate, the gate does not answer in time, or it answers
   anything but a reading. Each of these is told once in the service's log, and none refuses the look.

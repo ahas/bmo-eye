@@ -43,6 +43,7 @@ const CODES: &[(&str, u16, &str)] = &[
     "the body or query is not the shape the route takes, a mode is unknown, or an option is not the one the mode takes",
   ),
   ("unauthorized", 401, "the bearer token is missing or wrong"),
+  ("forbidden", 403, "the bearer is a key whose unit holds no relation for the route"),
   (
     "ground-unknown",
     403,
@@ -63,6 +64,7 @@ const CODES: &[(&str, u16, &str)] = &[
     503,
     "its store cannot be read, so no look can be created; `Retry-After` says when to ask again",
   ),
+  ("unchecked", 503, "the account service could not be asked about the key"),
 ];
 
 /// The event kinds the service writes (`docs/api.md`, 「Events」).
@@ -79,13 +81,13 @@ struct Route {
   body: Option<Value>,
   /// The successes the route answers, each with its status and content; one for a route with one shape.
   answers: Vec<(u16, Option<Value>)>,
-  /// The codes of its own, beside the token's and those every route can answer.
+  /// The codes of its own, beside the bearer's and those every route can answer.
   codes: Vec<&'static str>,
 }
 
 impl Route {
   fn operation(self) -> Value {
-    let mut codes: Vec<&'static str> = vec!["unauthorized"];
+    let mut codes: Vec<&'static str> = vec!["unauthorized", "forbidden", "unchecked"];
 
     if !self.parameters.is_empty() || self.body.is_some() {
       codes.push("bad-request");

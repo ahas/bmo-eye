@@ -15,6 +15,8 @@ axum = { version = "0.8.9", features = ["macros", "multipart", "ws"] }
 base64 = "0.22.1"
 # The road between units of one machine: the socket beside a port.
 bmo-app-transport = { path = "../../base/app-sdk/crates/transport" }
+# The account service's client: the unit's relations declared, and whom a key belongs to.
+bmo-chain = { path = "../../base/chat/chain" }
 clap = { version = "4.5.40", features = ["derive", "env"] }
 futures-util = "0.3.34"
 # A new bearer token's random bytes, from the system's source.

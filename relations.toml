@@ -1,0 +1,32 @@
+# What the vision unit's design allows, as relations (bmo-chat's docs/chain.md, 「The relations a unit designs」). The
+# unit declares them to the account service as it starts, under its own key; docs/api.md, 「Wire format」 says which
+# route asks which object. A read asks `viewer`, any other method `editor`.
+
+[[relation]]
+subject = "service:agency"
+relation = "editor"
+object = "eye/look:*"
+why = "An agent's look tool makes a look and reads it to its end."
+
+[[relation]]
+subject = "service:agency"
+relation = "editor"
+object = "eye/upload:*"
+why = "An agent's tools put a picture or a document up to be looked at."
+
+[[relation]]
+subject = "service:paint"
+relation = "editor"
+object = "eye/look:*"
+why = "Paint has its drawings looked at."
+
+[[relation]]
+subject = "service:paint"
+relation = "editor"
+object = "eye/upload:*"
+why = "Paint puts a drawing up to be looked at."
+
+# no relation: the health is read by the unit's own health command under its own token, and no other unit calls it.
+# no relation: the chains and the events are read by the unit's own command under its own token, and no other unit calls them.
+# no relation: the bmo-eye verbs read the unit's token file of the data root, a file only the account that runs the unit reads.
+# no relation: the unit's standing line in every agent's brain is declared by the brain's holder verb at deploy, the brain's own.

@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use bmo_eye_client::*;
 use clap::{Parser, Subcommand};
+use eye_server::admission::Account;
 use eye_server::chain;
 use eye_server::config::{Settings, expand};
 use eye_server::ground::{Ground, agent_of};
@@ -13,7 +14,9 @@ use eye_server::pool::NodePool;
 use eye_server::routes::{App, app};
 use eye_server::store::Store;
 use eye_server::token::read_or_make_token;
-use eye_server::tool::{answer_text, default_question, ground_for, ground_of_call, refusal, source_ref};
+use eye_server::tool::{
+  answer_text, client_of_call, default_question, ground_for, ground_of_call, refusal, source_ref,
+};
 
 #[derive(Parser)]
 #[command(
@@ -218,11 +221,13 @@ async fn serve(settings: Option<PathBuf>) -> Result<(), String> {
   let store = Store::open(&root)?;
   let listen = settings.listen.clone();
   let pool = Arc::new(NodePool::new(chain::local_rungs(&settings)));
+  let account = Account::of(&settings)?;
   let app = app(App {
     settings: Arc::new(settings),
     store: store.clone(),
     token: Arc::new(token),
     pool,
+    account: account.clone(),
   });
   let listener = tokio::net::TcpListener::bind(&listen).await.map_err(|e| format!("{listen}: {e}"))?;
   // Only the server that holds the port closes what a stopped one left open; one that cannot bind leaves a
@@ -231,6 +236,9 @@ async fn serve(settings: Option<PathBuf>) -> Result<(), String> {
     let _ = store.event("look.failed", &serde_json::json!({"id": id}));
   }
   eprintln!("bmo-eye: serving on http://{listen}");
+  if let Some(account) = &account {
+    account.declare_in_background();
+  }
   // Both roads answer this router: the address configured, and the machine's socket beside its port.
   bmo_app_transport::serving(listener, app)
     .with_graceful_shutdown(shutdown())
@@ -469,6 +477,6 @@ async fn tool_answer(settings: Option<PathBuf>) -> serde_json::Value {
     Ok(ground) => ground,
     Err(why) => return refusal(&why),
   };
-  let client = EyeClient::new(format!("http://{}", settings.listen)).with_token(token);
+  let client = client_of_call(&settings, token);
   eye_server::tool::answer(&call, &client, ground.as_ref()).await
 }

@@ -7,6 +7,7 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use base64::Engine as _;
 use bmo_eye_client::*;
+use eye_server::admission::{Account, designed};
 use eye_server::config::Settings;
 use eye_server::routes::{App, app};
 use eye_server::store::Store;
@@ -242,6 +243,7 @@ async fn service_built(
     store,
     token: Arc::new(token.clone()),
     pool,
+    account: None,
   });
   let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
   let addr = listener.local_addr().unwrap();
@@ -1538,4 +1540,164 @@ async fn a_store_made_before_a_look_kept_its_subject_gains_the_column_and_keeps_
   assert_eq!(store.look(1).unwrap().subject, None);
   let _ = Store::open(&dir).unwrap();
   let _ = std::fs::remove_dir_all(&dir);
+}
+
+const KEYS: [(&str, &str); 4] = [
+  ("key-agency", "agency"),
+  ("key-paint", "paint"),
+  ("key-other", "agent-a"),
+  ("key-eye", "eye"),
+];
+
+/// A service whose data root names the account service at `address` and holds the unit's key, its relations
+/// declared there as the unit declares them.
+async fn judging(address: &str) -> (String, String) {
+  static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+  let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+  let base = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
+    .join(format!("bmo-eye-admission-{}-{n}", std::process::id()));
+  let _ = std::fs::remove_dir_all(&base);
+  let dir = base.join("eye");
+  std::fs::create_dir_all(&dir).unwrap();
+  std::fs::create_dir_all(base.join("env/identity")).unwrap();
+  std::fs::write(base.join("env/identity/eye.token"), "key-eye\n").unwrap();
+  std::fs::write(base.join("env/web.env"), format!("WEB_ADDRESS={address}\nWEB_TOKEN=account-token\n"))
+    .unwrap();
+  let settings = settings_at(&dir);
+  let account = Account::of(&settings).unwrap().expect("an account service is named");
+  account.declare_in_background();
+  let token = "test-token".to_string();
+  let router = app(App {
+    store: Store::open(&dir).unwrap(),
+    token: Arc::new(token.clone()),
+    pool: Arc::new(eye_server::pool::NodePool::new(eye_server::chain::local_rungs(&settings))),
+    settings: Arc::new(settings),
+    account: Some(account),
+  });
+  let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+  let address = format!("http://{}", listener.local_addr().unwrap());
+  tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+  (address, token)
+}
+
+async fn asked(base: &str, method: reqwest::Method, path: &str, bearer: Option<&str>) -> (u16, Value) {
+  let mut request = reqwest::Client::new().request(method.clone(), format!("{base}{path}"));
+  if let Some(bearer) = bearer {
+    request = request.bearer_auth(bearer);
+  }
+  if method == reqwest::Method::POST {
+    request = request.header("content-type", "image/png").body(png());
+  }
+  let answer = request.send().await.unwrap();
+  let status = answer.status().as_u16();
+  (status, answer.json().await.unwrap_or(Value::Null))
+}
+
+#[test]
+fn every_line_stands_inside_the_units_namespace_with_a_subject_the_account_service_takes() {
+  let lines = designed().expect("the relations read");
+  assert!(!lines.is_empty());
+  let mut seen = Vec::new();
+  for line in &lines {
+    assert!(line.object.starts_with("eye/"), "{} is outside the namespace", line.object);
+    assert!(!line.why.trim().is_empty() && line.why.is_ascii(), "{} has no English why", line.object);
+    assert!(
+      ["owner", "editor", "viewer", "member", "admin", "act_for"].contains(&line.relation.as_str()),
+      "{} is no relation",
+      line.relation
+    );
+    if line.object.ends_with(":*") {
+      assert!(
+        ["viewer", "editor", "member", "act_for"].contains(&line.relation.as_str()),
+        "{}",
+        line.object
+      );
+    }
+    let subject = line.subject.as_str();
+    assert!(
+      subject.starts_with("service:") || ["public:anyone", "user:*", "system:root"].contains(&subject),
+      "{subject} is no subject a unit may declare"
+    );
+    let triple = (subject, line.relation.as_str(), line.object.as_str());
+    assert!(!seen.contains(&triple), "{triple:?} stands twice");
+    seen.push(triple);
+  }
+}
+
+#[tokio::test]
+async fn a_declared_units_key_reaches_the_looks_and_the_uploads_and_no_other_route() {
+  use reqwest::Method;
+  let account = crate::account::Account::stand(&KEYS).await;
+  let (base, token) = judging(&account.address).await;
+  let declared = account.declaration().await;
+
+  assert_eq!(declared.key, "key-eye");
+  let own: Vec<Value> = designed()
+    .unwrap()
+    .into_iter()
+    .map(|line| serde_json::json!({ "subject": line.subject, "relation": line.relation, "object": line.object, "why": line.why }))
+    .collect();
+  assert_eq!(declared.lines, own);
+
+  for key in ["key-agency", "key-paint"] {
+    assert_eq!(asked(&base, Method::GET, "/looks", Some(key)).await.0, 200, "{key}");
+    let (status, upload) = asked(&base, Method::POST, "/uploads", Some(key)).await;
+    assert_eq!(status, 201, "{key}: {upload}");
+    let kept = format!("/uploads/{}", upload["id"]);
+    let content = format!("{kept}/content");
+    assert_eq!(asked(&base, Method::GET, &content, Some(key)).await.0, 200, "{key}");
+    assert_eq!(asked(&base, Method::DELETE, &kept, Some(key)).await.0, 204, "{key}");
+    for path in ["/health", "/modes", "/events"] {
+      assert_eq!(asked(&base, Method::GET, path, Some(key)).await.0, 403, "{key} {path}");
+    }
+  }
+  for key in ["key-other", "key-unknown"] {
+    let (status, said) = asked(&base, Method::GET, "/looks", Some(key)).await;
+    assert_eq!((status, said["code"].as_str()), (403, Some("forbidden")), "{key}");
+    assert_eq!(asked(&base, Method::POST, "/uploads", Some(key)).await.0, 403, "{key}");
+  }
+  account.checks();
+  assert_eq!(asked(&base, Method::GET, "/health", Some(&token)).await.0, 200);
+  assert_eq!(account.checks(), [], "the unit's token asks nobody");
+  assert_eq!(asked(&base, Method::GET, "/looks", None).await.0, 401);
+}
+
+#[tokio::test]
+async fn an_account_service_that_does_not_answer_admits_no_key_and_the_token_still_passes() {
+  let absent = tokio::net::TcpSocket::new_v4().unwrap();
+  absent.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+  let (base, token) = judging(&format!("http://{}", absent.local_addr().unwrap())).await;
+
+  let (status, said) = asked(&base, reqwest::Method::GET, "/looks", Some("key-agency")).await;
+  assert_eq!((status, said["code"].as_str()), (503, Some("unchecked")));
+  assert_eq!(asked(&base, reqwest::Method::GET, "/looks", Some(&token)).await.0, 200);
+
+  let (standalone, _, _) = service().await;
+  assert_eq!(asked(&standalone, reqwest::Method::GET, "/looks", Some("key-agency")).await.0, 401);
+}
+
+#[tokio::test]
+async fn the_units_refused_key_is_left_off_once_and_no_other_answer_is_asked_again() {
+  let account = crate::account::Account::stand(&KEYS).await;
+  let (base, _) = judging(&account.address).await;
+  account.declaration().await;
+  let keyed = crate::account::Check {
+    key: "key-agency".to_owned(),
+    asker: Some("key-eye".to_owned()),
+  };
+  let plain = crate::account::Check {
+    asker: None,
+    ..keyed.clone()
+  };
+
+  account.answer_keyed(axum::http::StatusCode::INTERNAL_SERVER_ERROR);
+  account.checks();
+  assert_eq!(asked(&base, reqwest::Method::GET, "/looks", Some("key-agency")).await.0, 503);
+  assert_eq!(account.checks(), std::slice::from_ref(&keyed));
+
+  for refusal in [axum::http::StatusCode::UNAUTHORIZED, axum::http::StatusCode::FORBIDDEN] {
+    account.answer_keyed(refusal);
+    assert_eq!(asked(&base, reqwest::Method::GET, "/looks", Some("key-agency")).await.0, 200);
+    assert_eq!(account.checks(), [keyed.clone(), plain.clone()], "{refusal}");
+  }
 }

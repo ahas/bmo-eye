@@ -4,8 +4,10 @@
 //! settings name no gate, the gate does not answer in time or answers anything but a reading, the question goes
 //! on as written, and each outcome is told once in the log.
 
+use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
+use bmo_eye_client::send_keyed;
 use serde::Deserialize;
 use serde_json::json;
 
@@ -28,16 +30,16 @@ struct Reading {
   whole: bool,
 }
 
-/// The text a model is asked for `question`: the question as written where every letter of it is Latin, else
-/// the gate's English reading of it, or the question as written where the gate gave none, followed by the
-/// instruction to answer in the language it was written in where that language is one `written_in` names.
-/// `look` names the look in the log.
-pub async fn question(gate: &Gate, question: &str, look: i64) -> String {
+/// The text a model is asked for `question`, the gate asked under this unit's `key` where it has one: the
+/// question as written where every letter of it is Latin, else the gate's English reading of it, or the question
+/// as written where the gate gave none, followed by the instruction to answer in the language it was written in
+/// where that language is one `written_in` names. `look` names the look in the log.
+pub async fn question(gate: &Gate, key: Option<&str>, question: &str, look: i64) -> String {
   if latin(question) {
     return question.to_owned();
   }
 
-  let english = match read(gate, question).await {
+  let english = match read(gate, key, question).await {
     Ok(reading) if reading.whole => {
       eprintln!("bmo-eye: the question of look {look} was put into English by the gate");
       reading.text
@@ -87,25 +89,29 @@ pub fn written_in(text: &str) -> Option<&'static str> {
 }
 
 // The gate's one reading of `text` into English, within the ceiling.
-async fn read(gate: &Gate, text: &str) -> Result<Reading, String> {
+async fn read(gate: &Gate, key: Option<&str>, text: &str) -> Result<Reading, String> {
+  static SAID: AtomicBool = AtomicBool::new(false);
+
   let Some(address) = gate.address.as_deref().map(str::trim).filter(|address| !address.is_empty()) else {
     return Err("the settings name no gate".into());
   };
   let path = expand(&gate.token_file);
-  let token = std::fs::read_to_string(&path)
-    .map_err(|why| format!("the gate's token file {} could not be read: {why}", path.display()))?;
+  let token = match std::fs::read_to_string(&path) {
+    Ok(token) => Some(token.trim().to_owned()),
+    Err(_) if key.is_some() => None,
+    Err(why) => return Err(format!("the gate's token file {} could not be read: {why}", path.display())),
+  };
   // The road is the base's: the gate's socket where one answers beside the port of its address on
   // this machine, the address itself everywhere else. Built per call, so a gate that stands after
   // this unit took TCP is reached by its socket on the next question.
   let client = bmo_app_transport::apply(reqwest::Client::builder(), address)
     .build()
     .map_err(|why| format!("the gate's client could not be built: {why}"))?;
-  let asked = client
+  let request = client
     .post(format!("{}/translations", address.trim_end_matches('/')))
-    .bearer_auth(token.trim())
     .json(&json!({ "language": ENGLISH, "originals": [text] }))
-    .timeout(CEILING)
-    .send();
+    .timeout(CEILING);
+  let asked = send_keyed(request, key, token.as_deref(), "the gate", &SAID);
   let answer = asked.await.map_err(|why| format!("the gate did not answer: {why}"))?;
   let status = answer.status();
 

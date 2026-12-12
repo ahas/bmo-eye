@@ -2,6 +2,7 @@
 //! backends, the media a look is made of, the question put into English, and the tool's answer to a call of the tool host's
 //! (`docs/api.md`, `docs/modes.md`, `docs/plan.md`).
 
+pub mod admission;
 pub mod chain;
 pub mod config;
 pub mod english;
