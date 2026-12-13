@@ -1,5 +1,6 @@
 //! The chain a look walks: the local engine nodes the settings name, then OpenRouter, then the caller's own
-//! model (`docs/modes.md`). Each rung answers whether it takes the look, and what it answers.
+//! model, or the one backend the look names before the caller (`docs/modes.md`). Each rung answers whether it
+//! takes the look, and what it answers.
 
 use bmo_eye_client::*;
 
@@ -11,6 +12,9 @@ use crate::store::Outcome;
 /// Why a hosted rung switched on asks nothing: the settings name no model for it.
 const OPENROUTER_UNNAMED: &str = "no OpenRouter model is named (hosted.openrouter.model)";
 const GEMINI_UNNAMED: &str = "no Gemini model is named (hosted.gemini.model)";
+
+const OPENROUTER_OFF: &str = "OpenRouter is switched off in the settings (hosted.openrouter.enabled)";
+const LOCAL_UNNAMED: &str = "no local node is named in the settings";
 
 /// One rung of a mode's chain.
 #[derive(Debug, Clone)]
@@ -96,28 +100,39 @@ pub struct Chain {
 }
 
 impl Chain {
-  pub fn for_mode(settings: &Settings, mode: Mode) -> Chain {
-    let mut rungs: Vec<Rung> = local_rungs(settings);
-    if settings.hosted.openrouter.enabled {
-      rungs.push(Rung::OpenRouter {
-        address: settings.hosted.openrouter.address.clone(),
-        model: settings.hosted.openrouter.model.clone(),
-        key_file: settings.hosted.openrouter.key_file.clone(),
-      });
-    }
-    if mode == Mode::Watch && settings.hosted.gemini.enabled {
-      rungs.push(Rung::Gemini {
-        model: settings.hosted.gemini.model.clone(),
-        key_file: settings.hosted.gemini.key_file.clone(),
-      });
-    }
+  /// The chain of a look: the one backend its options name, else the settings' order; the caller last.
+  pub fn for_mode(settings: &Settings, mode: Mode, options: &Options) -> Chain {
+    let openrouter = |model: Option<String>| Rung::OpenRouter {
+      address: settings.hosted.openrouter.address.clone(),
+      model: model.or_else(|| settings.hosted.openrouter.model.clone()),
+      key_file: settings.hosted.openrouter.key_file.clone(),
+    };
+    let named = options.backend.as_deref().or(options.model.as_ref().map(|_| "openrouter"));
+    let mut rungs: Vec<Rung> = match named {
+      Some("local") => local_rungs(settings),
+      // A named rung stands though the settings switch it off, so the chain says why it was not asked.
+      Some(_) => vec![openrouter(options.model.clone())],
+      None => {
+        let mut rungs = local_rungs(settings);
+        if settings.hosted.openrouter.enabled {
+          rungs.push(openrouter(None));
+        }
+        if mode == Mode::Watch && settings.hosted.gemini.enabled {
+          rungs.push(Rung::Gemini {
+            model: settings.hosted.gemini.model.clone(),
+            key_file: settings.hosted.gemini.key_file.clone(),
+          });
+        }
+        rungs
+      }
+    };
     rungs.push(Rung::Caller);
     Chain { rungs }
   }
 
   /// Whether this rung takes the look at all, and why not where it does not.
   pub fn takes(
-    _settings: &Settings,
+    settings: &Settings,
     rung: &Rung,
     mode: Mode,
     options: &Options,
@@ -129,6 +144,9 @@ impl Chain {
       Rung::OpenRouter {
         key_file, model, ..
       } => {
+        if !settings.hosted.openrouter.enabled {
+          return Err(OPENROUTER_OFF.into());
+        }
         if model.is_none() {
           return Err(OPENROUTER_UNNAMED.into());
         }
@@ -180,7 +198,17 @@ impl Chain {
   ) -> Outcome {
     let mut chain: Vec<ChainEntry> = Vec::new();
     // The local nodes, asked through the pool: one free node at a time, each node at most once.
-    if !pool.is_empty() {
+    if pool.is_empty() && options.backend.as_deref() == Some("local") {
+      chain.push(ChainEntry {
+        backend: "local".into(),
+        node: None,
+        model: None,
+        state: "skipped".into(),
+        reason: Some(LOCAL_UNNAMED.into()),
+        ms: 0,
+      });
+    }
+    if !pool.is_empty() && self.rungs.iter().any(|rung| matches!(rung, Rung::Local { .. })) {
       match takes_local(mode, material) {
         Err(why) => chain.push(ChainEntry {
           backend: "local".into(),
@@ -554,7 +582,7 @@ fn whole_answer(value: &serde_json::Value, cap: i64) -> Result<(String, Option<S
 pub async fn modes(settings: &Settings, pool: &NodePool) -> Vec<ModeInfo> {
   let mut out = Vec::new();
   for mode in [Mode::See, Mode::Read, Mode::Watch] {
-    let chain = Chain::for_mode(settings, mode);
+    let chain = Chain::for_mode(settings, mode, &Options::default());
     let mut rungs = Vec::new();
     let mut local = 0;
     for rung in &chain.rungs {

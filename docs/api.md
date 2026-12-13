@@ -220,6 +220,8 @@ a media type outside the set in 「What each mode reads」 is 422 `unsupported-s
 | Option | Takes | Where unset |
 |---|---|---|
 | `format` | `text`, `markdown`, `json` | `text` |
+| `backend` | `local` or `openrouter`, the one backend the look asks (`docs/modes.md`, 「The rule every mode follows」); every mode takes it | the settings' chain |
+| `model` | an OpenRouter model id, 1 to 200 ASCII characters with no space; named alone it asks `openrouter`, and `backend` `local` refuses it; every mode takes it | the settings' `hosted.openrouter.model` |
 | `handOff` | `true` or `false`, whether the caller's own model takes the sources where no backend of the server answers (「Handing the input to the caller」); every mode takes it | `false` |
 | `detail` | `low`, `high` — how much of an image the backend is shown | `high` |
 | `fps` | 0.05–4, frames taken from each second of the video | `1` |
@@ -302,7 +304,7 @@ carries it. The server cannot tell a caller's model from the request, so the cal
 - **A caller that takes nothing over 30 seconds of video** is not handed a video: the chain's `caller`
   entry is `skipped` and the look ends `failed` where nothing else answered.
 - **`caller` is never the first rung.** A look asks the local model first, then a hosted one, then the
-  caller, as `docs/modes.md` states for each mode.
+  caller, as `docs/modes.md` states for each mode; a look that names a backend asks it, then the caller.
 
 ## Events
 

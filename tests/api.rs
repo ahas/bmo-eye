@@ -622,6 +622,17 @@ async fn an_option_out_of_its_shape_answers_bad_request() {
   refused(take_in(&base, &token, body).await, 400, "bad-request", "maxTokens").await;
   let body = r#"{"mode": "read", "question": "what is written?", "sources": [{"kind": "path", "path": "/p"}], "options": {"maxTokens": 8193}}"#;
   refused(take_in(&base, &token, body).await, 400, "bad-request", "maxTokens").await;
+  for (options, word) in [
+    (r#"{"backend": "gemini"}"#, "backend is local or openrouter"),
+    (r#"{"model": ""}"#, "model is an OpenRouter model id"),
+    (r#"{"model": "qwen/a model"}"#, "model is an OpenRouter model id"),
+    (r#"{"backend": "local", "model": "qwen/qwen3.7-flash"}"#, "set in the settings"),
+  ] {
+    let body = format!(
+      r#"{{"mode": "see", "question": "what is shown?", "sources": [{{"kind": "upload", "uploadId": 1}}], "options": {options}}}"#
+    );
+    refused(take_in(&base, &token, &body).await, 400, "bad-request", word).await;
+  }
   let _ = std::fs::remove_dir_all(dir);
 }
 
@@ -1040,6 +1051,141 @@ async fn a_look_that_asks_for_the_hand_off_ends_on_the_caller() {
   assert_eq!(look.state, "done", "{:?}", look.error);
   assert_eq!(look.backend.as_ref().unwrap().name, "caller");
   assert_eq!(look.chain.last().unwrap().state, "handed-off");
+  let _ = std::fs::remove_dir_all(service.dir);
+}
+
+/// A service over one stand-in node answering `node_says` and a stand-in OpenRouter, with what the node is
+/// sent kept.
+async fn node_and_openrouter(node_says: Reply) -> (Service, Received) {
+  let (address, received) = stand_in(node_says).await;
+  let openrouter = Some(chat("from openrouter", "stop"));
+  (service_on(vec![("first".into(), address)], openrouter, None, None).await, received)
+}
+
+fn asked_of_openrouter(service: &Service) -> Vec<Value> {
+  service.openrouter.as_ref().unwrap().lock().unwrap().clone()
+}
+
+/// A chain report as each rung's backend and state, in its order.
+fn rungs(look: &Look) -> Vec<(&str, &str)> {
+  look.chain.iter().map(|entry| (entry.backend.as_str(), entry.state.as_str())).collect()
+}
+
+fn on_backend(word: &str) -> NewOptions {
+  NewOptions {
+    backend: Some(word.into()),
+    ..NewOptions::default()
+  }
+}
+
+#[tokio::test]
+async fn a_look_naming_no_backend_walks_the_settings_order() {
+  let (service, node) = node_and_openrouter(chat("", "stop")).await;
+  let look = see(&service, NewOptions::default()).await;
+  assert_eq!(rungs(&look), [("local", "failed"), ("openrouter", "answered")]);
+  assert_eq!(node.lock().unwrap().len(), 1);
+  assert_eq!(asked_of_openrouter(&service)[0]["model"], "qwen/qwen3.7-flash");
+  let _ = std::fs::remove_dir_all(service.dir);
+}
+
+#[tokio::test]
+async fn a_look_naming_openrouter_asks_no_local_node() {
+  let (service, node) = node_and_openrouter(counting()).await;
+  let look = see(&service, on_backend("openrouter")).await;
+  assert_eq!(look.state, "done", "{:?}", look.error);
+  assert_eq!(rungs(&look), [("openrouter", "answered")]);
+  assert_eq!(look.options.backend.as_deref(), Some("openrouter"));
+  assert!(node.lock().unwrap().is_empty());
+  assert_eq!(asked_of_openrouter(&service)[0]["model"], "qwen/qwen3.7-flash");
+  let _ = std::fs::remove_dir_all(service.dir);
+}
+
+#[tokio::test]
+async fn a_look_naming_a_model_alone_asks_openrouter_for_it() {
+  let (service, node) = node_and_openrouter(counting()).await;
+  let options = NewOptions {
+    model: Some("qwen/qwen4-35b-a3b".into()),
+    ..NewOptions::default()
+  };
+  let look = see(&service, options).await;
+  assert_eq!(look.state, "done", "{:?}", look.error);
+  assert!(node.lock().unwrap().is_empty());
+  assert_eq!(asked_of_openrouter(&service)[0]["model"], "qwen/qwen4-35b-a3b");
+  assert_eq!(look.backend.as_ref().unwrap().model.as_deref(), Some("qwen/qwen4-35b-a3b"));
+  assert_eq!(look.chain[0].model.as_deref(), Some("qwen/qwen4-35b-a3b"));
+  let _ = std::fs::remove_dir_all(service.dir);
+}
+
+#[tokio::test]
+async fn a_look_naming_local_does_not_fall_through_to_openrouter() {
+  let (service, node) = node_and_openrouter(chat("", "stop")).await;
+  let look = see(&service, on_backend("local")).await;
+  assert_eq!(look.state, "failed");
+  assert_eq!(rungs(&look), [("local", "failed"), ("caller", "skipped")]);
+  assert_eq!(node.lock().unwrap().len(), 1);
+  assert!(asked_of_openrouter(&service).is_empty());
+  let _ = std::fs::remove_dir_all(service.dir);
+}
+
+#[tokio::test]
+async fn a_look_naming_a_backend_the_settings_do_not_offer_says_why_it_was_skipped() {
+  let (address, node) = stand_in(counting()).await;
+  let off = service_on(vec![("first".into(), address)], None, None, None).await;
+  let look = see(&off, on_backend("openrouter")).await;
+  assert_eq!(look.state, "failed");
+  assert_eq!(rungs(&look), [("openrouter", "skipped"), ("caller", "skipped")]);
+  assert_eq!(
+    look.chain[0].reason.as_deref(),
+    Some("OpenRouter is switched off in the settings (hosted.openrouter.enabled)")
+  );
+  assert!(node.lock().unwrap().is_empty());
+  let _ = std::fs::remove_dir_all(off.dir);
+
+  let nodeless = service_with(Vec::new(), Some(chat("from openrouter", "stop"))).await;
+  let look = see(&nodeless, on_backend("local")).await;
+  assert_eq!(look.state, "failed");
+  assert_eq!(rungs(&look), [("local", "skipped"), ("caller", "skipped")]);
+  assert_eq!(look.chain[0].reason.as_deref(), Some("no local node is named in the settings"));
+  assert!(asked_of_openrouter(&nodeless).is_empty());
+  let _ = std::fs::remove_dir_all(nodeless.dir);
+}
+
+#[tokio::test]
+async fn a_multi_page_read_asks_the_named_model_for_every_page() {
+  let (service, node) = node_and_openrouter(counting()).await;
+  let client = EyeClient::new(&service.base).with_token(&service.token);
+  let first = client.upload(png(), "image/png").await.unwrap();
+  let second = client.upload(png(), "image/png").await.unwrap();
+  let look = client
+    .create(
+      &NewLook {
+        mode: Mode::Read,
+        question: "what is written?".into(),
+        sources: vec![
+          SourceRef::Upload {
+            upload_id: first.id,
+          },
+          SourceRef::Upload {
+            upload_id: second.id,
+          },
+        ],
+        options: NewOptions {
+          model: Some("qwen/qwen4-35b-a3b".into()),
+          ..NewOptions::default()
+        },
+        labels: Default::default(),
+        agent: None,
+      },
+      30_000,
+    )
+    .await
+    .unwrap();
+  assert_eq!(look.state, "done", "{:?}", look.error);
+  assert_eq!(look.pages.unwrap().len(), 2);
+  assert!(node.lock().unwrap().is_empty());
+  let asked = asked_of_openrouter(&service);
+  assert_eq!(asked.len(), 2);
+  assert!(asked.iter().all(|body| body["model"] == "qwen/qwen4-35b-a3b"), "{asked:?}");
   let _ = std::fs::remove_dir_all(service.dir);
 }
 

@@ -740,7 +740,7 @@ async fn prepare_and_answer(app: &Arc<App>, look: &Look, mode: Mode, ground: Opt
   material.images = images.clone();
   if mode == Mode::Read && images.len() > 1 {
     // A document is asked page by page, so `pages` carries each page's own answer.
-    let chain = Chain::for_mode(settings, mode);
+    let chain = Chain::for_mode(settings, mode, &look.options);
     let mut collected = Vec::new();
     let mut first: Option<Outcome> = None;
     for (i, image) in images.into_iter().enumerate() {
@@ -773,6 +773,6 @@ async fn prepare_and_answer(app: &Arc<App>, look: &Look, mode: Mode, ground: Opt
     }
     return outcome;
   }
-  let chain = Chain::for_mode(settings, mode);
+  let chain = Chain::for_mode(settings, mode, &look.options);
   chain.walk(settings, &app.pool, mode, &look.options, &material, &kinds).await
 }

@@ -20,6 +20,9 @@ settings name and the hosted backends, and the vision unit itself holds no weigh
   order, and the first backend that answers answers the look. A rung that cannot
   be reached, or that fails, is recorded and the next is asked. The look's `chain` is the whole attempt
   (`docs/api.md`, 「The chain report」).
+- **A look that names a backend asks that one alone,** then the caller. `backend: local` asks the settings' local
+  nodes; `backend: openrouter`, or a `model` named alone, asks OpenRouter, for that model or else the settings'
+  one. A named backend the settings do not offer is `skipped` with its reason, and nothing stands in for it.
 - **The local nodes are one pool, and each look is sent to an idle node.** Every node the `[local]` section
   names reads one look at a time: a look is sent to a free node and waits while every node reads one, so as
   many looks are answered at once as there are nodes and the rest wait their turn. A node that fails is
@@ -146,8 +149,9 @@ said as well as on what was shown; the transcript itself stands in the video's l
 | Order | Backend | Answers |
 |---|---|---|
 | 1 | `local`, an idle node among those the settings name | the answer, from the frames and the transcript |
-| 2 | `gemini` | the video natively, where a key is configured and the source is a link or an upload |
-| 3 | `caller` | hands the source over, for a video a caller's own model takes |
+| 2 | `openrouter` | the answer, from the frames and the transcript, from the model the settings name |
+| 3 | `gemini` | the video natively, where a key is configured and the source is a link or an upload |
+| 4 | `caller` | hands the source over, for a video a caller's own model takes |
 
 - **The `gemini` rung is skipped with no key,** and skipped for a path on the service's own machine, which a
   hosted API cannot reach.
