@@ -37,6 +37,10 @@ what = "Turns Word, Excel, PowerPoint and Hangul documents into PDF for scripts/
 check = "dpkg -s libreoffice-h2orestart default-jre-headless >/dev/null 2>&1"
 what = "Lets LibreOffice open HWP and HWPX documents, which it does through a Java filter; the libreoffice-h2orestart and default-jre-headless packages."
 
+[[needs]]
+check = "python3 -c 'import PIL, numpy'"
+what = "Draws, crops and turns the page pictures for scripts/transcribe.py; the python3-pil and python3-numpy packages."
+
 [[port]]
 name = "eye.server"
 number = 7435

@@ -239,8 +239,9 @@ systemd-run --user --unit=eye-transcribe --collect \
 
 and read with `journalctl --user -u eye-transcribe` and the run folder's `read-summary.json`,
 `correct-summary.json`, `write-summary.json` and `place-summary.json`. It is stopped and started again
-without loss. The unit needs the four engine nodes of the settings, `soffice` with the H2Orestart filter and
-poppler (`install.toml`).
+without loss. The script runs on the system's `python3`, as its first line says. The unit needs the four engine
+nodes of the settings, Pillow and numpy in that Python, `soffice` with the H2Orestart filter and poppler
+(`install.toml`).
 
 ## Measured
 

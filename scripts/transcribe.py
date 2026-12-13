@@ -2709,7 +2709,21 @@ def read_documents(args: argparse.Namespace, after=None) -> int:
     return 0
 
 
+def missing_libraries() -> bool:
+    """Says which picture library this interpreter lacks, before a run spends time reaching the step that needs it."""
+    try:
+        import numpy  # noqa: F401
+        from PIL import Image, ImageDraw  # noqa: F401
+    except ImportError as exc:
+        print(f"{exc.name} is missing from {sys.executable}; install the python3-pil and python3-numpy packages",
+              file=sys.stderr)
+        return True
+    return False
+
+
 def cmd_read(args: argparse.Namespace) -> int:
+    if missing_libraries():
+        return 1
     return read_documents(args)
 
 
@@ -2790,6 +2804,8 @@ def cmd_write(args: argparse.Namespace) -> int:
 
 def cmd_run(args: argparse.Namespace) -> int:
     """Fetch, scan, read, correct, write and place, one document at a time, from where an earlier run stopped."""
+    if missing_libraries():
+        return 1
     out = run_folder(args)
     out.mkdir(parents=True, exist_ok=True)
     hub = None
