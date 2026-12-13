@@ -1625,7 +1625,7 @@ fn every_line_stands_inside_the_units_namespace_with_a_subject_the_account_servi
 }
 
 #[tokio::test]
-async fn a_declared_units_key_reaches_the_looks_and_the_uploads_and_no_other_route() {
+async fn a_declared_units_key_reaches_what_its_lines_give_and_no_other_route() {
   use reqwest::Method;
   let account = crate::account::Account::stand(&KEYS).await;
   let (base, token) = judging(&account.address).await;
@@ -1641,16 +1641,17 @@ async fn a_declared_units_key_reaches_the_looks_and_the_uploads_and_no_other_rou
 
   for key in ["key-agency", "key-paint"] {
     assert_eq!(asked(&base, Method::GET, "/looks", Some(key)).await.0, 200, "{key}");
-    let (status, upload) = asked(&base, Method::POST, "/uploads", Some(key)).await;
-    assert_eq!(status, 201, "{key}: {upload}");
-    let kept = format!("/uploads/{}", upload["id"]);
-    let content = format!("{kept}/content");
-    assert_eq!(asked(&base, Method::GET, &content, Some(key)).await.0, 200, "{key}");
-    assert_eq!(asked(&base, Method::DELETE, &kept, Some(key)).await.0, 204, "{key}");
     for path in ["/health", "/modes", "/events"] {
       assert_eq!(asked(&base, Method::GET, path, Some(key)).await.0, 403, "{key} {path}");
     }
   }
+  let (status, upload) = asked(&base, Method::POST, "/uploads", Some("key-paint")).await;
+  assert_eq!(status, 201, "{upload}");
+  let kept = format!("/uploads/{}", upload["id"]);
+  let content = format!("{kept}/content");
+  assert_eq!(asked(&base, Method::GET, &content, Some("key-paint")).await.0, 200);
+  assert_eq!(asked(&base, Method::DELETE, &kept, Some("key-paint")).await.0, 204);
+  assert_eq!(asked(&base, Method::POST, "/uploads", Some("key-agency")).await.0, 403);
   for key in ["key-other", "key-unknown"] {
     let (status, said) = asked(&base, Method::GET, "/looks", Some(key)).await;
     assert_eq!((status, said["code"].as_str()), (403, Some("forbidden")), "{key}");

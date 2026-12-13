@@ -119,7 +119,8 @@ the job runner holds, nor the deployment's own call has a path opened by its own
   agent once for a look that names a path, and opens each path beneath the folders answered.
 - The hosted tool is the agency's call: it asks the receiver and calls this unit under the agency's identity key
   where the data root holds one, and once more under the receiver's or the unit's token when that key is refused
-  with 401 or 403. The command and the server keep the tokens.
+  with 401 or 403. The command and the server ask the receiver under the eye's identity key, and once more under
+  the receiver's token when that key is refused the same way.
 - A look naming no agent is asked of the receiver all the same and refused by its `no-agent` answer, so a path it
   names opens no folder; an agent the receiver does not know is refused with its own words. Both answer `403`
   `ground-unknown`, as does a receiver that cannot be reached or answers no folder.

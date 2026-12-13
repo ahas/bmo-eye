@@ -20,6 +20,7 @@ use std::sync::atomic::AtomicBool;
 use bmo_eye_client::send_keyed;
 use serde_json::Value;
 
+use crate::admission::NAMESPACE;
 use crate::config::Settings;
 
 /// The turn variable naming the agent the turn is, which the receiver answers a ground for.
@@ -72,10 +73,11 @@ impl Ground {
     Self::asked(agent_of(session).as_deref(), settings).await
   }
 
-  /// The standing of a hand naming `agent`, or naming none, asked of the receiver. The service reaches it with
-  /// the agent a look names, since it holds no turn of its own.
+  /// The standing of a hand naming `agent`, or naming none, asked of the receiver under the eye's key where
+  /// the data root holds one. The service reaches it with the agent a look names, since it holds no turn of
+  /// its own.
   pub async fn asked(agent: Option<&str>, settings: &Settings) -> Result<Self, String> {
-    Self::read_off_receiver(agent, None, settings).await
+    Self::read_off_receiver(agent, settings.identity_key(NAMESPACE), settings).await
   }
 
   /// The standing of a call of the hosted tool, asked of the receiver under the agency's key where the data

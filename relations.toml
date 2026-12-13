@@ -9,12 +9,6 @@ object = "eye/look:*"
 why = "An agent's look tool makes a look and reads it to its end."
 
 [[relation]]
-subject = "service:agency"
-relation = "editor"
-object = "eye/upload:*"
-why = "An agent's tools put a picture or a document up to be looked at."
-
-[[relation]]
 subject = "service:paint"
 relation = "editor"
 object = "eye/look:*"
@@ -26,6 +20,7 @@ relation = "editor"
 object = "eye/upload:*"
 why = "Paint puts a drawing up to be looked at."
 
+# no relation: the agency's hosted tool makes a look and reads it, and puts nothing up.
 # no relation: the health is read by the unit's own health command under its own token, and no other unit calls it.
 # no relation: the chains and the events are read by the unit's own command under its own token, and no other unit calls them.
 # no relation: the bmo-eye verbs read the unit's token file of the data root, a file only the account that runs the unit reads.

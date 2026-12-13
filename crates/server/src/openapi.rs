@@ -373,7 +373,7 @@ pub fn openapi() -> Value {
         "bearer": {
           "type": "http",
           "scheme": "bearer",
-          "description": "The service's token, from the caller's own configuration; every route takes a request only with it.",
+          "description": "The service's token, from the caller's own configuration, or the key of a unit a relation admits; a request with neither is refused.",
         },
       },
     },

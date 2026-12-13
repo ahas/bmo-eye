@@ -974,7 +974,7 @@ async fn a_watch_of_a_path_reads_a_copy_of_the_bytes_the_judgement_passed_and_op
   let _ = std::fs::remove_dir_all(&bin);
 }
 
-// A receiver answering the agency's key `key_status` and any other bearer the account's folders, and the bearers
+// A receiver answering a unit's key `key_status` and any other bearer the account's folders, and the bearers
 // it was sent.
 async fn receiver_judging(scratch: &Scratch, key_status: StatusCode) -> Arc<Mutex<Vec<String>>> {
   let asked: Arc<Mutex<Vec<String>>> = Arc::default();
@@ -983,7 +983,7 @@ async fn receiver_judging(scratch: &Scratch, key_status: StatusCode) -> Arc<Mute
   let route = get(move |headers: axum::http::HeaderMap| {
     let bearer = headers["authorization"].to_str().unwrap().to_owned();
     kept.lock().unwrap().push(bearer.clone());
-    let answered = if bearer == "Bearer key-agency" && !key_status.is_success() {
+    let answered = if bearer.starts_with("Bearer key-") && !key_status.is_success() {
       (key_status, Json(json!({ "error": "no" })))
     } else {
       (StatusCode::OK, Json(json!({ "subject": "user:88", "folders": [folder] })))
@@ -1002,7 +1002,7 @@ async fn receiver_judging(scratch: &Scratch, key_status: StatusCode) -> Arc<Mute
 }
 
 #[tokio::test]
-async fn the_hosted_tool_asks_the_receiver_under_the_agencys_key_and_the_command_under_its_token() {
+async fn the_hosted_tool_asks_the_receiver_under_the_agencys_key_and_the_command_under_the_eyes() {
   let call = |scratch: &Scratch| json!({ "arguments": { "path": word(&scratch.mine()) }, "session": turn(Some("agent-a")) });
   let token = "Bearer a#token$value";
   for (name, status, sent) in [
@@ -1028,5 +1028,23 @@ async fn the_hosted_tool_asks_the_receiver_under_the_agencys_key_and_the_command
 
   asked.lock().unwrap().clear();
   Ground::of(Some(&turn(Some("agent-a"))), &scratch.settings()).await.unwrap();
-  assert_eq!(*asked.lock().unwrap(), [token], "the command keeps the receiver's token");
+  assert_eq!(
+    *asked.lock().unwrap(),
+    [token],
+    "with no key of its own the command sends the receiver's token"
+  );
+
+  for (name, status, sent) in [
+    ("own-taken", StatusCode::OK, vec!["Bearer key-eye"]),
+    ("own-401", StatusCode::UNAUTHORIZED, vec!["Bearer key-eye", token]),
+    ("own-403", StatusCode::FORBIDDEN, vec!["Bearer key-eye", token]),
+  ] {
+    let scratch = Scratch::new(name);
+    let asked = receiver_judging(&scratch, status).await;
+    std::fs::write(scratch.root.join("env/identity/eye.token"), "key-eye\n").unwrap();
+
+    Ground::of(Some(&turn(Some("agent-a"))), &scratch.settings()).await.unwrap();
+
+    assert_eq!(*asked.lock().unwrap(), sent, "{name}");
+  }
 }
