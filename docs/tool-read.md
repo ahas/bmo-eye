@@ -12,6 +12,9 @@ bmo use eye/read --arg path=/home/…/scan.png
   one of those folders, or name an https address, and call again.
 - **The answer is the text itself,** top to bottom, with headings and list marks, and a table as markdown.
   Left out, the question transcribes the page as it stands; a question asks something of it instead.
+- **`backend` and `model` pick who reads the document:** `backend` is `local` or `openrouter`, and `model` an
+  OpenRouter model id, which alone asks OpenRouter. The named backend is the only one asked, for every page; left
+  out, the settings' order is followed.
 - **The question is written in English.** One written in another language is put into English by the
   platform's translator before a model reads it, never refused, and the answer still comes back in the
   language the question was written in.

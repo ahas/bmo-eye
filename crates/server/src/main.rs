@@ -105,6 +105,12 @@ struct Put {
   json: bool,
   #[arg(long)]
   no_tables: bool,
+  /// The one backend asked, `local` or `openrouter`; unset, the settings' chain is walked.
+  #[arg(long)]
+  backend: Option<String>,
+  /// The OpenRouter model asked; named alone, it asks OpenRouter.
+  #[arg(long)]
+  model: Option<String>,
 }
 
 /// A `read` verb's arguments: the image verb's own, with the longest transcription a page may run to.
@@ -136,6 +142,12 @@ struct Watching {
   wait: i64,
   #[arg(long)]
   json: bool,
+  /// The one backend asked, `local` or `openrouter`; unset, the settings' chain is walked.
+  #[arg(long)]
+  backend: Option<String>,
+  /// The OpenRouter model asked; named alone, it asks OpenRouter.
+  #[arg(long)]
+  model: Option<String>,
 }
 
 // One of the vision unit's sub-verbs, answered as its own exit: the same verb the eye group's first-class
@@ -260,6 +272,8 @@ async fn command(step: Eye) -> Result<(), String> {
           start_s: w.start,
           end_s: w.end,
           speech: Some(!w.no_speech),
+          backend: w.backend,
+          model: w.model,
           ..NewOptions::default()
         },
         labels: Default::default(),
@@ -329,29 +343,30 @@ async fn put(
   max_tokens: Option<i64>,
 ) -> Result<(), String> {
   let question = p.question.clone().unwrap_or_else(|| default_question(mode).into());
-  let format = Some(p.format.clone());
   let pages = p
     .pages
     .as_ref()
     .map(|s| s.split(',').filter_map(|w| w.trim().parse::<i64>().ok()).collect());
   // Each sub-verb asks only the options its mode holds (`docs/api.md`, 「Modes」).
+  let every_mode = NewOptions {
+    format: Some(p.format.clone()),
+    backend: p.backend.clone(),
+    model: p.model.clone(),
+    ..NewOptions::default()
+  };
   let look = NewLook {
     mode,
     question,
     sources: p.sources.iter().map(|s| source_ref(ground, s)).collect::<Result<Vec<_>, String>>()?,
     options: match mode {
       Mode::Read => NewOptions {
-        format,
         pages,
         language: Some(p.language.clone()),
         tables: Some(!p.no_tables),
         max_tokens,
-        ..NewOptions::default()
+        ..every_mode
       },
-      Mode::See | Mode::Watch => NewOptions {
-        format,
-        ..NewOptions::default()
-      },
+      Mode::See | Mode::Watch => every_mode,
     },
     labels: Default::default(),
     agent: agent_of(None),

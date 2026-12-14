@@ -163,27 +163,27 @@ fn asked(ground: Option<&Ground>, call: &Value) -> Result<NewLook, String> {
 /// The options an entry asks: only the names its mode holds, handed on where the call's arguments
 /// give them, the rest left unset so the run fills their defaults (`docs/api.md`, 「Modes」).
 fn asked_options(mode: Mode, args: &Value, session: &Value) -> NewOptions {
-  let hand_off = Some(asks_hand_off(mode, session));
+  let every_mode = NewOptions {
+    hand_off: Some(asks_hand_off(mode, session)),
+    backend: args["backend"].as_str().map(str::to_string),
+    model: args["model"].as_str().map(str::to_string),
+    ..NewOptions::default()
+  };
   match mode {
     Mode::Watch => NewOptions {
       fps: args["fps"].as_f64(),
       max_frames: args["maxFrames"].as_i64(),
       speech: args["speech"].as_bool(),
-      hand_off,
-      ..NewOptions::default()
+      ..every_mode
     },
     Mode::Read => NewOptions {
       pages: args["pages"]
         .as_str()
         .map(|p| p.split(',').filter_map(|w| w.trim().parse::<i64>().ok()).collect()),
       max_tokens: args["maxTokens"].as_i64(),
-      hand_off,
-      ..NewOptions::default()
+      ..every_mode
     },
-    Mode::See => NewOptions {
-      hand_off,
-      ..NewOptions::default()
-    },
+    Mode::See => every_mode,
   }
 }
 

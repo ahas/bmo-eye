@@ -1280,14 +1280,21 @@ async fn a_node_reading_a_look_stands_busy_in_the_modes() {
 
 /// One call of the tool host's to `eye/see` at a picture on disk, under a session record whose labels are `labels`.
 async fn tool_see(service: &Service, labels: Value) -> (Value, String) {
+  tool_see_asking(service, serde_json::json!({}), labels).await
+}
+
+/// `tool_see` with the arguments of `more` named beside the path and the question.
+async fn tool_see_asking(service: &Service, more: Value, labels: Value) -> (Value, String) {
   let picture = service.dir.join("picture.png");
   std::fs::write(&picture, png()).unwrap();
   let path = std::fs::canonicalize(&picture).unwrap().to_string_lossy().to_string();
+  let mut arguments = serde_json::json!({"path": path, "question": "who is shown?"});
+  arguments.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
   let call = serde_json::json!({
     "protocol": 1,
     "kind": "call",
     "entry": "eye/see",
-    "arguments": {"path": path, "question": "who is shown?"},
+    "arguments": arguments,
     "session": {"holderName": "tester", "labels": labels, "variables": {"BMO_TURN_AGENT": "tester-agent"}},
   });
   let client = EyeClient::new(&service.base).with_token(&service.token);
@@ -1295,6 +1302,18 @@ async fn tool_see(service: &Service, labels: Value) -> (Value, String) {
   // the machine whole, and the ground here is the one folder the call's source stands in.
   let ground = eye_server::ground::Ground::own(vec![service.dir.clone()]);
   (eye_server::tool::answer(&call, &client, Some(&ground)).await, path)
+}
+
+#[tokio::test]
+async fn a_tool_call_naming_a_backend_and_a_model_asks_openrouter_for_it() {
+  let (service, node) = node_and_openrouter(counting()).await;
+  let more = serde_json::json!({"backend": "openrouter", "model": "qwen/qwen4-35b-a3b"});
+  let (answer, _) = tool_see_asking(&service, more, serde_json::json!({"line": "shell"})).await;
+  assert_eq!(answer["isError"], false, "{answer}");
+  assert_eq!(answer["structuredContent"]["options"]["backend"], "openrouter");
+  assert!(node.lock().unwrap().is_empty());
+  assert_eq!(asked_of_openrouter(&service)[0]["model"], "qwen/qwen4-35b-a3b");
+  let _ = std::fs::remove_dir_all(service.dir);
 }
 
 #[tokio::test]

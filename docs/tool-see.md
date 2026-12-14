@@ -15,6 +15,9 @@ bmo use eye/see --arg path=/home/…/image.jpg --arg question="What does the sig
   files, the pictures and the outbox of the rooms you stand in. A path beyond them is answered `path-outside:
   the path is not one of the caller's own`, which says nothing of whether a file stands there. Lay the file in
   one of those folders, or name an https address, and call again.
+- **`backend` and `model` pick who reads the picture:** `backend` is `local` or `openrouter`, and `model` an
+  OpenRouter model id, which alone asks OpenRouter. The named backend is the only one asked; left out, the
+  settings' order is followed.
 - **The question is written in English.** One written in another language is put into English by the
   platform's translator before a model reads it, never refused, and the answer still comes back in the
   language the question was written in.

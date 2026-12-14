@@ -10,6 +10,15 @@
     "question": {
       "type": "string",
       "description": "What to ask about the image, written in English. A question in another language is put into English by the platform's translator before the model reads it, and the answer comes back in the language the question was written in."
+    },
+    "backend": {
+      "type": "string",
+      "enum": ["local", "openrouter"],
+      "description": "The one backend that reads the image: the local engine nodes, or OpenRouter. No other backend is asked in its place. Left out, the settings' order is followed."
+    },
+    "model": {
+      "type": "string",
+      "description": "The OpenRouter model that reads the image, as an id such as qwen/qwen3.7-flash, in place of the settings' one. Named without backend it asks OpenRouter alone; with backend local it is refused."
     }
   }
 }
