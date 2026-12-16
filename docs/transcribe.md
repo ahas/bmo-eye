@@ -23,8 +23,8 @@ half of it is a scanned page, and the handful of characters a scanner stamps ove
 watermark, a machine's mark — is not a text layer, so a scanned page needs real text before its text is
 used at all; a page with no covering raster needs only a little. The document's route follows from its
 pages: `text`, `image`, `mixed`, `blank`, `empty`, `unsupported` or `error`. The route and the page count
-are what the reading step is built on, and the pages a document cannot give as text are the pages an
-engine node must be shown.
+are what the reading step is built on, and the pages a document cannot give as text are the pages the
+vision service must be shown.
 
 ### Office and Hangul documents
 
@@ -71,9 +71,9 @@ in place of it. A text page with no picture never calls the engine.
 
 A page without a text layer is drawn as a picture with `pdftoppm` at `--dpi` (300 by default), which
 applies the page's declared `/Rotate`; a document that is itself a picture is used as it stands. It is
-sent no larger than `--max-side` (2400 by default): a node's picture reader keeps about 300 tokens of a
-picture, so nothing above that is seen. The page is asked for `--max-tokens` (4096) with thinking off, at
-the address and under the model name the settings' `[local]` section holds (`docs/engines.md`).
+sent no larger than `--max-side` (2400 by default): the vision service's picture reader keeps about 300
+tokens of a picture, so nothing above that is seen. The page is asked for `--max-tokens` (4096) with
+thinking off, at the address and model the settings' `[vision]` section names (`docs/engines.md`).
 
 ### Which way up a page stands
 
@@ -117,10 +117,10 @@ the ink offered (a sideways page's other quarter turn, else the half turn); four
 only under `--allow-hosted`, the whole page by the hosted backend. A way follows another only where the
 earlier one gave no answer, an answer that is a loop, or an answer cut at its token room; a cut answer is
 kept as the reading only when no way reads the page whole, and the record says it is truncated.
-A page every way failed on is stamped with the engines it was asked of (the nodes that answered the probe and the
-model file each serves, and whether the hosted way was allowed); a later read asks it again only when those
-engines are not the same, or with `--retry-unread`, and the Markdown says so. A part
-that is a loop ends its way at once, since the page is then a loop. The page record keeps `ways`: for each way tried the
+A page every way failed on is stamped with the engine it was asked of (the vision service's model and
+whether the hosted way was allowed); a later read asks it again only when that engine is not the same, or
+with `--retry-unread`, and the Markdown says so. A part that is a loop ends its way at once, since the
+page is then a loop. The page record keeps `ways`: for each way tried the
 turn, the calls, characters, tokens, how it ended and its verdict. A page left unread names them all.
 
 ### What a page's answer carries
@@ -134,21 +134,16 @@ never failed by them: a page of nothing but a seal is a page that was read.
 
 ### The engines a page is shown to
 
-The nodes come from the settings, are asked in that order, and each holds one page at a time; a page that
-fails on one node is asked of the next. A node that fails three calls in a row is left alone for ten
-minutes and then asked once more, so a node that resets a connection once does not leave the run for good;
-the summary names each node's times set aside. `--node` narrows the list. The hosted backend is never
-asked in the ordinary ways: these documents carry names, signatures and seals and its words would leave the
-machine, so it is the last way of a page and only under `--allow-hosted`.
+A page is shown to the one vision service the settings' `[vision]` section names. Every document thread
+asks it at once; its nodes and its queue are the service's own. The hosted backend is never asked in the
+ordinary ways: these documents carry names, signatures and seals and its words would leave the machine,
+so it is the last way of a page and only under `--allow-hosted`.
 
-Before the first page is asked, the run checks every node it was given. It asks `/v1/models` what the node
-serves and reads pages under that name — where the settings' name is not served and the node serves one
-model, the run takes the served one — and it shows the node a probe picture of known words, which the node
-must read back to be asked at all. A node's own health and model answers have been known to deny that it
-reads pictures while it read them fine, so only the probe settles it. A node that fails is set aside for
-the run with its reason, kept in `read-summary.json` under `engines_checked` together with the node's
-engine build and model file from `/props`, so a measurement can name the node, its engine, its model and
-the commit it was taken at.
+Before the first page is asked, the run checks the service once: it asks `/v1/models` whether the
+settings' model is served and shows the service a probe picture of known words, which it must read back
+to be asked at all. Its own health and model answers have been known to deny that it reads pictures
+while it read them fine, so only the probe settles it. The service's served models, its model and how
+the probe ended are kept in `read-summary.json` under `engines_checked`.
 
 ### A file kept in more than one place
 
@@ -175,8 +170,8 @@ reads every page again, and `--keep-pages` leaves the pictures a page was drawn 
 
 ## Mending misread terms
 
-`correct` goes through the page records and asks the same nodes, with no picture, about each page the
-engine read: its text, the document and folder name, the terms in `scripts/riskplan-terms.txt` (the labels
+`correct` goes through the page records and asks the same vision service, with no picture, about each page
+the engine read: its text, the document and folder name, the terms in `scripts/riskplan-terms.txt` (the labels
 of the work plan and the risk-work list, and the work, equipment and safety terms of this kind of
 document), and the words that stand two or more times on the document's other pages. The node answers a
 list of `{from, to, why}`; the page's text is never sent back whole. A proposal is applied only when
@@ -239,8 +234,8 @@ systemd-run --user --unit=eye-transcribe --collect \
 
 and read with `journalctl --user -u eye-transcribe` and the run folder's `read-summary.json`,
 `correct-summary.json`, `write-summary.json` and `place-summary.json`. It is stopped and started again
-without loss. The script runs on the system's `python3`, as its first line says. The unit needs the four engine
-nodes of the settings, Pillow and numpy in that Python, `soffice` with the H2Orestart filter and poppler
+without loss. The script runs on the system's `python3`, as its first line says. The unit needs the vision
+service of the settings, Pillow and numpy in that Python, `soffice` with the H2Orestart filter and poppler
 (`install.toml`).
 
 ## Measured

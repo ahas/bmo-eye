@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Read a folder of documents page by page: their text layers as they stand, their pictures through an engine.
+"""Read a folder of documents page by page: their text layers as they stand, their pictures through the vision service.
 
 The `scan` command walks a folder and asks each document what it is -- page count, whether each page
 carries a text layer, its declared rotation, its geometry and the pictures inside it -- so the run
@@ -7,13 +7,12 @@ knows which pages it can take as text and which it must read as pictures.
 
 The `read` command works through that manifest: a page with a text layer of its own is taken from the
 file as it stands, and a page that is a picture is drawn at a set resolution, turned upright and
-transcribed by a local engine node, with its handwriting, signatures, stamps, drawings and unreadable
-places marked in what it answers.
+transcribed by the vision service the settings' `[vision]` section names, with its handwriting,
+signatures, stamps, drawings and unreadable places marked in what it answers.
 
-Before the first page is asked, the run checks each node it was given: what it serves and whether it
-reads a picture at all, since a node's own health and model answers have been known to say it cannot.
-Pages are read under the name the node serves, and a node that fails the check is set aside with its
-reason. A byte-identical copy of a document is read once, and its answer is shared with every copy.
+Before the first page is asked, the run checks the service once, by a probe picture of known words
+and the models it serves, and shows it no page unless it reads the picture back. A byte-identical
+copy of a document is read once, and its answer is shared with every copy.
 
 The scan records counts and shapes only, so it leaves nothing of what the documents say in the files it
 makes. The read writes what a page says into its own page record under the run folder, and into no log:
