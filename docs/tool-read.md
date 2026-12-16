@@ -12,7 +12,7 @@ bmo use eye/read --arg path=/home/…/scan.png
   one of those folders, or name an https address, and call again.
 - **The answer is the text itself,** top to bottom, with headings and list marks, and a table as markdown.
   Left out, the question transcribes the page as it stands; a question asks something of it instead.
-- **`backend` and `model` pick who reads the document:** `backend` is `local` or `openrouter`, and `model` an
+- **`backend` and `model` pick who reads the document:** `backend` is `vision` or `openrouter`, and `model` an
   OpenRouter model id, which alone asks OpenRouter. The named backend is the only one asked, for every page; left
   out, the settings' order is followed.
 - **The question is written in English.** One written in another language is put into English by the
@@ -28,4 +28,4 @@ bmo use eye/read --arg path=/home/…/scan.png
   the file yourself and read it. Called from a shell, the call answers an error with every backend's reason
   instead (`docs/api.md`, 「Handing the input to the caller」).
 - **What it is good at:** clean Korean documents, forms and tables. A folded, handwritten or photographed
-  page is read worse: 300 tokens is the whole picture's budget on the node's reader.
+  page is read worse.

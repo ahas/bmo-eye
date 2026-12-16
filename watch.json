@@ -20,7 +20,7 @@
     },
     "maxFrames": {
       "type": "integer",
-      "description": "The most frames taken from one video; a picture costs the node about 300 tokens.",
+      "description": "The most frames taken from one video; each frame is a picture the backend reads, so this is what bounds what a look is answered from.",
       "default": 12,
       "minimum": 1,
       "maximum": 1024
@@ -32,12 +32,12 @@
     },
     "backend": {
       "type": "string",
-      "enum": ["local", "openrouter"],
-      "description": "The one backend that reads the video's frames: the local engine nodes, or OpenRouter. No other backend is asked in its place. Left out, the settings' order is followed."
+      "enum": ["vision", "openrouter"],
+      "description": "The one backend that reads the video's frames: the platform's vision service, or OpenRouter. No other backend is asked in its place. Left out, the settings' order is followed."
     },
     "model": {
       "type": "string",
-      "description": "The OpenRouter model that reads the video's frames, as an id such as qwen/qwen3.7-flash, in place of the settings' one. Named without backend it asks OpenRouter alone; with backend local it is refused."
+      "description": "The OpenRouter model that reads the video's frames, as an id such as qwen/qwen3.7-flash, in place of the settings' one. Named without backend it asks OpenRouter alone; with backend vision it is refused, since the vision service's model is set in the settings."
     }
   }
 }

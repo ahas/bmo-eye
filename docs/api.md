@@ -13,7 +13,7 @@ the operations machine at `127.0.0.1:7435`, and what of the plan is still to bui
 「What is still to build」.
 
 The server runs on the operations machine and holds no model and no card (`docs/engines.md`). It calls the
-local engine nodes its settings name and the hosted backends itself, and reads a video's speech on the
+vision service its settings name and the hosted backends itself, and reads a video's speech on the
 speech node's CPU. A caller
 never reaches an engine directly.
 
@@ -146,7 +146,7 @@ the route's relation; the judgement above is what binds a source that is a path.
 | `question` | The question as asked |
 | `sources` | The sources as read, each with `kind`, its key, `mediaType`, `bytes`, and `width`/`height` or `durationMs` where they are known |
 | `options` | The options the look ran with, defaults filled in |
-| `backend` | The backend that answered: `name`, `node`, `model`, or null |
+| `backend` | The backend that answered: `name`, `model`, or null |
 | `chain` | Every backend tried, in order (「The chain report」) |
 | `answer` | The answer, `{ "text", "format", "truncated" }`, or null |
 | `speech` | For `watch`: the speech read from the audio, or null (「Speech」) |
@@ -179,7 +179,7 @@ wrote; a page's own `truncated` says the same of that page.
 - It ends `done` when a backend answers or hands the input to a caller that asked for it, `failed` when the
   chain ran out, and `stopped` when a caller deleted it while it stood. `endedAt`, `error` and `backend`
   follow.
-- **A look the chain ran out on names every rung's reason in its `error`,** each backend with its node and
+- **A look the chain ran out on names every rung's reason in its `error`,** each backend and
   whether it failed or was skipped, so a caller that reads only the error reads why.
 - **A server that starts closes every look it finds `queued` or `running`** `failed`, its `error` saying the
   unit stopped while the look stood: no task runs it any longer, so a caller waiting on its end reads it.
@@ -234,8 +234,8 @@ a media type outside the set in 「What each mode reads」 is 422 `unsupported-s
 | Option | Takes | Where unset |
 |---|---|---|
 | `format` | `text`, `markdown`, `json` | `text` |
-| `backend` | `local` or `openrouter`, the one backend the look asks (`docs/modes.md`, 「The rule every mode follows」); every mode takes it | the settings' chain |
-| `model` | an OpenRouter model id, 1 to 200 ASCII characters with no space; named alone it asks `openrouter`, and `backend` `local` refuses it; every mode takes it | the settings' `hosted.openrouter.model` |
+| `backend` | `vision` or `openrouter`, the one backend the look asks (`docs/modes.md`, 「The rule every mode follows」); every mode takes it | the settings' chain |
+| `model` | an OpenRouter model id, 1 to 200 ASCII characters with no space; named alone it asks `openrouter`, and `backend` `vision` refuses it, the vision service's model being set in the settings; every mode takes it | the settings' `hosted.openrouter.model` |
 | `handOff` | `true` or `false`, whether the caller's own model takes the sources where no backend of the server answers (「Handing the input to the caller」); every mode takes it | `false` |
 | `detail` | `low`, `high` — how much of an image the backend is shown | `high` |
 | `fps` | 0.05–4, frames taken from each second of the video | `1` |
@@ -248,23 +248,22 @@ a media type outside the set in 「What each mode reads」 is 422 `unsupported-s
 | `maxTokens` | 1–8192, the longest answer one page of a `read` look may write | `4096` |
 
 `GET /modes` answers the three modes as they stand: for each, its `mode`, the `chain` it asks,
-and for each backend of that chain its `name`, `node` where it has one, `model`, `state` (`ready`, `busy`,
-`down`, `unconfigured`) and `reason`. The `local` backend stands once per node the settings name, and a node
-reading a look now stands `busy`; the look is sent to an idle node, not necessarily the first listed
-(`docs/modes.md`). A tool host reads it to say whether vision is available at all; an agent reads it to know
-which transport a look will take.
+and for each backend of that chain its `name`, `model`, `state` (`ready`, `down`, `unconfigured`) and
+`reason`. The `vision` rung stands only where the settings name a `[vision]` section, and is `ready` where the
+service lists the model the settings name at `GET {address}/models`; with no `[vision]` section the chain starts
+at `openrouter` (`docs/modes.md`). A tool host reads it to say whether vision is available at all; an agent reads
+it to know which transport a look will take.
 
 ## The chain report
 
-A mode's chain is asked and the first backend that answers answers the look. The local nodes are asked through
-a pool: the look is sent to an idle node, and a node that fails is recorded and the next idle node asked
-(`docs/modes.md`). The hosted backends are asked in order. The look's `chain` is every backend that stood
-before the answer, in the order they were asked:
+A mode's chain is asked and the first backend that answers answers the look. The vision service is asked at the
+one address the settings name, and which node behind it answers is its own; a rung that cannot be reached, that
+answers no 2xx or that fails is recorded and the next is asked (`docs/modes.md`). The hosted backends are asked in
+order. The look's `chain` is every backend that stood before the answer, in the order they were asked:
 
 | Field | Holds |
 |---|---|
-| `backend` | `local`, `openrouter`, `gemini` or `caller` |
-| `node` | The node the rung stood on, or null: the node's name from the settings for a `local` rung |
+| `backend` | `vision`, `openrouter`, `gemini` or `caller` |
 | `model` | The model that backend would use, or null |
 | `state` | `answered`, `failed`, `skipped` or `handed-off` |
 | `reason` | Why it failed or was skipped, or why an answer was cut at its cap, in English, or null |
@@ -273,13 +272,13 @@ before the answer, in the order they were asked:
 - **`skipped`** is a backend the look's sources or options cannot reach — an image in a chain step that
   takes video, a hosted backend with no key configured, a caller that did not ask for the hand-off or
   takes no such input. Its `reason` names the rule.
-- **`failed`** is a backend that was tried and did not answer: the node refused or dropped the
+- **`failed`** is a backend that was tried and did not answer: the backend refused or dropped the
   connection or answered an error, the model refused the input, the hosted call failed, the answer had no
   words, was cut at its cap with no words written, or under `json` held no JSON document. A backend that is
   still reading is waited for, however long it takes. `reason` is the failure as a sentence, and the next
   backend is asked.
-- **Every backend is asked with its thinking off,** each in its own request field: a local engine through
-  its chat template, OpenRouter through its reasoning setting. A model that thinks spends the answer's
+- **Every backend is asked with its thinking off,** each in its own request field: the vision service through
+  its chat template kwargs, OpenRouter through its reasoning setting. A model that thinks spends the answer's
   token cap on the thinking and is cut before it answers.
 - **`answered`** ends the chain; `backend` names that entry. Its `reason` is null, or names the token cap
   where the answer it kept was cut there.
@@ -317,7 +316,7 @@ carries it. The server cannot tell a caller's model from the request, so the cal
   path and URL alone. The structured part is the look itself. The agent then looks itself.
 - **A caller that takes nothing over 30 seconds of video** is not handed a video: the chain's `caller`
   entry is `skipped` and the look ends `failed` where nothing else answered.
-- **`caller` is never the first rung.** A look asks the local model first, then a hosted one, then the
+- **`caller` is never the first rung.** A look asks the vision service first, then a hosted one, then the
   caller, as `docs/modes.md` states for each mode; a look that names a backend asks it, then the caller.
 
 ## Events
@@ -353,5 +352,5 @@ is the backend's own when the backend hears audio (Gemini), and the speech node'
 | A link downloaded with `yt-dlp` | 2 hours, 1080p at most |
 | `waitMs` | 600,000 |
 | Frames in one `watch` look | 12 where none is asked, 1024 at most |
-| One look's pictures | 16, and each is about 300 tokens of the node's context |
+| One look's pictures | 16 |
 | One answer's tokens | `read`: `maxTokens`, 4096 where unset and 8192 at most; `see` and `watch`: 600 |

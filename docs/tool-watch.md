@@ -14,12 +14,12 @@ bmo use eye/watch --arg path=https://www.youtube.com/watch?v=… --arg question=
 - **The question is written in English.** One written in another language is put into English by the
   platform's translator before a model reads it, never refused, and the answer still comes back in the
   language the question was written in.
-- **`backend` and `model` pick who reads the frames and the transcript:** `backend` is `local` or `openrouter`,
+- **`backend` and `model` pick who reads the frames and the transcript:** `backend` is `vision` or `openrouter`,
   and `model` an OpenRouter model id, which alone asks OpenRouter. The named backend is the only one asked; left
   out, the settings' order is followed. The speech is read on the speech node either way.
-- **Frames and speech are read apart.** A dozen frames go to a local engine node as pictures; the audio is
+- **Frames and speech are read apart.** A dozen frames go to the chain's first backend as pictures; the audio is
   read by faster-whisper on the speech node's CPU and put into the prompt with the frames.
-- **The frame budget is the node's reader:** a picture is about 300 tokens and seconds of CPU, so
+- **The frame budget bounds the look:** each frame is a picture the backend reads, so
   `maxFrames` (12 by default) decides what a minute of video is answered from. `fps` is the ceiling, not a
   promise: frames are taken evenly across the span when the count would take more.
 - **A minute of video takes about a minute,** most of it the speech model and the frames' reading.

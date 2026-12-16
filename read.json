@@ -24,12 +24,12 @@
     },
     "backend": {
       "type": "string",
-      "enum": ["local", "openrouter"],
-      "description": "The one backend that reads the document: the local engine nodes, or OpenRouter. No other backend is asked in its place. Left out, the settings' order is followed."
+      "enum": ["vision", "openrouter"],
+      "description": "The one backend that reads the document: the platform's vision service, or OpenRouter. No other backend is asked in its place. Left out, the settings' order is followed."
     },
     "model": {
       "type": "string",
-      "description": "The OpenRouter model that reads the document, as an id such as qwen/qwen3.7-flash, in place of the settings' one. Named without backend it asks OpenRouter alone; with backend local it is refused."
+      "description": "The OpenRouter model that reads the document, as an id such as qwen/qwen3.7-flash, in place of the settings' one. Named without backend it asks OpenRouter alone; with backend vision it is refused, since the vision service's model is set in the settings."
     }
   }
 }

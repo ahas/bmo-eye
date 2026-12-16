@@ -15,14 +15,15 @@ Archive documents and reports for the owner are written in Korean; the documents
   `cargo run -p eye-server --example openapi > docs/openapi.json`.
 - No `bmo-*` dependency but the base libraries `bmo-app-transport` and `bmo-chain`, the account service's
   client. Another unit is reached over HTTP on the road the transport gives it: the unit's socket where one
-  answers beside its port on this machine, its address everywhere else. The local engine nodes, the hosted
+  answers beside its port on this machine, its address everywhere else. The vision service, the hosted
   backends and the jake hub are not units and keep their addresses. The testbed's `dependencies` check fails on
   any other `bmo-*` dependency.
-- The server is written in Rust and holds no model, no weight and no card. Pictures are read by the local
-  engine nodes the settings name (`docs/engines.md`); nothing of this unit is installed as a model on a node.
-- The local engine nodes are reached at the addresses the settings' `[local]` section lists, none by default,
-  each with the key file the settings name for it, and `images = true` where its `/health` leaves out the vision it
-  carries. Their API is OpenAI's chat completions; a picture is an `image_url` part and thinking is always off.
+- The server is written in Rust and holds no model, no weight and no card. Pictures are read by the vision
+  service the settings name (`docs/engines.md`); nothing of this unit is installed as a model anywhere, and the
+  unit knows no node behind that service — which node answers is the service's own choice.
+- The vision service is reached at the address the settings' `[vision]` section names, none by default, with the
+  key file that section names. Its API is OpenAI's chat completions; a picture is an `image_url` part and
+  thinking is always off. Where it is not named or does not answer, the look falls to the hosted backends.
 - The speech node is reached through the jake hub's control API (`POST <hub>/exec?agent=<speech.agent>`, bearer token
   in `~/.local/share/jake/hub.env`, SSE output) for a video's speech; there is no direct ssh. The speech paths
   are the node account's own, under its home.

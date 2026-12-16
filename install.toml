@@ -45,19 +45,20 @@ what = "Draws, crops and turns the page pictures for scripts/transcribe.py; the 
 name = "eye.server"
 number = 7435
 
-# The hosted fallback every mode answers from where no local engine node is named.
+# The hosted fallback every mode answers from where no vision service answers.
 [[input]]
 name = "eye.openrouter-key"
-what = "An OpenRouter API key, made at https://openrouter.ai/settings/keys on an account with credit, which every look is answered with where no local vision engine is set up."
+what = "An OpenRouter API key, made at https://openrouter.ai/settings/keys on an account with credit, which every look is answered with where no vision service answers."
 file = "env/openrouter.key"
 secret = true
 optional = true
 
 # The settings, eye/settings.toml, linked into the release. The service mints its own token beside its store. No
-# local engine node is named, so a look goes to the hosted fallback until the operator lists the nodes under
-# [local]. A node whose /health leaves out `images: true` while it reads pictures carries `images = true`
-# in its entry. A video's speech is read on a jake hub node prepared with the whisper environment of scripts/whisper.py;
-# none is prepared by the install, so speech stays off until the operator names that node's agent and turns it on.
+# vision service is named, so every look starts at the hosted fallback until the operator sets `[vision]` with the
+# address, the model and the key file of the service that reads pictures; which node stands behind it is that
+# service's own, and the unit never names one. A video's speech is read on a jake hub node prepared with the
+# whisper environment of scripts/whisper.py; none is prepared by the install, so speech stays off until the
+# operator names that node's agent and turns it on.
 [[settings]]
 file = "eye/settings.toml"
 text = """
@@ -65,8 +66,8 @@ listen = "127.0.0.1:{{port.eye.server}}"
 root = "{{data_root}}/eye"
 token_file = "{{data_root}}/eye/token"
 
-[local]
-nodes = []
+# The vision service is the operator's own: name its address, model and key_file under [vision] to put it first
+# in every chain. The model a deployment registers differs, so the install names none.
 
 [hosted.openrouter]
 key_file = "{{data_root}}/env/openrouter.key"

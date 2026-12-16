@@ -6,31 +6,29 @@ and each mode has its own chain of backends. The request and answer shape is the
 
 | Mode | CLI | Reads | The engine it is answered by |
 |---|---|---|---|
-| `see` | `bmo see` | images: photos, screenshots, charts, several at once | a local engine node, else a hosted backend |
-| `read` | `bmo read` | documents: scans, PDFs, pages of text and tables | a local engine node, else a hosted backend |
-| `watch` | `bmo watch` | video: a file, a video or video-page URL, YouTube included; scenes, on-screen text, speech | a local engine node for the frames, else a hosted backend; the speech node's CPU for the speech |
+| `see` | `bmo see` | images: photos, screenshots, charts, several at once | the vision service, else a hosted backend |
+| `read` | `bmo read` | documents: scans, PDFs, pages of text and tables | the vision service, else a hosted backend |
+| `watch` | `bmo watch` | video: a file, a video or video-page URL, YouTube included; scenes, on-screen text, speech | the vision service for the frames, else a hosted backend; the speech node's CPU for the speech |
 
-The engines are `docs/engines.md`. No mode has a model of its own: every mode reaches the local engine nodes the
+The engines are `docs/engines.md`. No mode has a model of its own: every mode reaches the vision service the
 settings name and the hosted backends, and the vision unit itself holds no weights and no card.
 
 ## The rule every mode follows
 
-- **The chain is the settings' local nodes in their order, then OpenRouter where `hosted.openrouter.enabled`
-  is on, then, for `watch` alone, Gemini where `hosted.gemini.enabled` is on, then the caller.** It is asked in
-  order, and the first backend that answers answers the look. A rung that cannot
-  be reached, or that fails, is recorded and the next is asked. The look's `chain` is the whole attempt
-  (`docs/api.md`, 「The chain report」).
-- **A look that names a backend asks that one alone,** then the caller. `backend: local` asks the settings' local
-  nodes; `backend: openrouter`, or a `model` named alone, asks OpenRouter, for that model or else the settings'
-  one. A named backend the settings do not offer is `skipped` with its reason, and nothing stands in for it.
-- **The local nodes are one pool, and each look is sent to an idle node.** Every node the `[local]` section
-  names reads one look at a time: a look is sent to a free node and waits while every node reads one, so as
-  many looks are answered at once as there are nodes and the rest wait their turn. A node that fails is
-  recorded and the next idle node is asked. No node is named by default, and then the chain starts at the
-  hosted backends. In the measured set the first node carries the general pack, the best at Korean, and the
-  nodes after it the Coder pack.
-- **A picture is 300 tokens and seconds of the node's CPU.** That is what bounds a look: a few images in a
-  `see` or `read`, a handful of frames in a `watch`.
+- **The chain is the vision service where the settings name one, then OpenRouter where
+  `hosted.openrouter.enabled` is on, then, for `watch` alone, Gemini where `hosted.gemini.enabled` is on, then
+  the caller.** It is asked in order, and the first backend that answers answers the look. A rung that cannot be
+  reached, that answers no 2xx, or that fails, is recorded and the next is asked. The look's `chain` is the whole
+  attempt (`docs/api.md`, 「The chain report」).
+- **A look that names a backend asks that one alone,** then the caller. `backend: vision` asks the vision service
+  the settings name; `backend: openrouter`, or a `model` named alone, asks OpenRouter, for that model or else the
+  settings' one. A named backend the settings do not offer is `skipped` with its reason, and nothing stands in
+  for it.
+- **The vision service is one address and places the look itself.** The unit names no node and keeps no pool: a
+  look is sent to the service, which queues it however long it reads and answers when it is done. With no
+  `[vision]` section named the chain starts at the hosted backends.
+- **The pictures a look sends bound what it is answered from:** a few images in a `see` or `read`, a handful of
+  frames in a `watch`.
 - **An answer cut at its token cap is kept where it wrote words.** The text written is the answer, marked
   `truncated`, and its rung is `answered` with the cap as its reason; under `format: json` only a cut answer
   that still reads as a JSON document is kept. A backend that writes no words at all, or that ends for any
@@ -57,20 +55,18 @@ are the same input; what differs is the question.
 **The question,** where absent, is "Describe what this picture shows."
 
 **What it takes.** PNG, JPEG and WebP, up to 20 MiB each; an animated image is read at its first frame. The
-image is sent as it stands: the node's reader scales it to the picture it encodes, 300 tokens at most.
+image is sent as it stands, base64 as one `data:` URL part; what the backend makes of its size is its own.
 
 **The chain**
 
 | Order | Backend | Answers |
 |---|---|---|
-| 1 | `local`, an idle node among those the settings name | the answer, from the node's model |
+| 1 | `vision`, the service the settings name | the answer, from the service's model |
 | 2 | `openrouter` | the answer, from the model the settings name |
 | 3 | `caller` | hands the images over |
 
 **What it answers with.** A sentence or a few, in the language of the question; code, numbers and names as
-they stand in the picture. What the measured nodes give is in `docs/engines.md`: a chart's largest bar
-and its value, a screenshot's order number and amount, a sign's road name and its two numbers, a receipt's
-shop, business number and total — each answered correctly.
+they stand in the picture.
 
 ## read: documents
 
@@ -87,29 +83,28 @@ page shows.
 
 | Order | Backend | Answers |
 |---|---|---|
-| 1 | `local`, an idle node among those the settings name | the transcription |
+| 1 | `vision`, the service the settings name | the transcription |
 | 2 | `openrouter` | the transcription |
 | 3 | `caller` | hands the pages over |
 
 **What it answers with.** The page's text, top to bottom, with its headings and list marks. A table comes
 back as a markdown table. `pages` carries one entry per page read. The transcription's accuracy is the
-node's: a clean Korean scan was read with one wrong word in thirteen lines, and a table of five rows
-exactly, on the general pack's node.
+vision service's model's.
 
 **The answer's room.** A page's transcription is answered in up to 4096 tokens, enough for a dense page of a
 table or a list; `maxTokens` bounds it per look to 8192 at most. Where a page still reaches the cap, the text
 it wrote is kept, marked `truncated` on the answer or on that page's `pages` entry, so the page is not lost
 to the look.
 
-**A hard page is the mode's limit.** 300 tokens is the whole picture's budget, so a dense page, a folded
-page, handwriting or a phone photo of a page is read worse than the clean scans measured here. The mode
+**A hard page is the mode's limit.** A dense page, a folded page, handwriting or a phone photo of a page is
+read worse than a clean scan, and how much worse is the model the vision service serves. The mode
 answers anyway, and the caller reads what came back; it never answers with an empty transcript in place of
 one, and a page it could not read is answered as a failed rung with the reason.
 
 ## watch: video
 
-A video is read as frames and as speech. The frames go to a local engine node as pictures; the speech goes to
-the speech node's CPU and comes back as a transcript; the answer is written from both.
+A video is read as frames and as speech. The frames go to the chain's first backend as pictures; the speech
+goes to the speech node's CPU and comes back as a transcript; the answer is written from both.
 
 **The question,** where absent, is "Say what this video shows and what it reports."
 
@@ -134,9 +129,9 @@ the speech node's CPU and comes back as a transcript; the answer is written from
 `fps` would take more than `maxFrames`, frames are taken evenly across the span instead, and `frames.fps`
 reports the rate that was used. A frame is a JPEG at its own size, at most 1280 pixels on its long edge.
 
-**The frame budget is the reader's.** A picture costs about 300 tokens and several seconds of a node's CPU
-to encode, so a minute of video is answered from a dozen frames, not sixty: the default `maxFrames` is 12.
-`frames.count`, `frames.fps` and `frames.tokensPerFrame` say what was actually sent.
+**The frame budget bounds the look.** Each frame is a picture the backend reads, so a minute of video is
+answered from a dozen frames, not sixty: the default `maxFrames` is 12. `frames.count`, `frames.fps` and
+`frames.tokensPerFrame` say what was actually sent.
 
 **Speech.** The audio track is extracted and read on the speech node's CPU by faster-whisper `large-v3` int8, in the
 video's language, with timestamps; `speech.text` is the transcript and `speech.model` names the model. A
@@ -148,7 +143,7 @@ said as well as on what was shown; the transcript itself stands in the video's l
 
 | Order | Backend | Answers |
 |---|---|---|
-| 1 | `local`, an idle node among those the settings name | the answer, from the frames and the transcript |
+| 1 | `vision`, the service the settings name | the answer, from the frames and the transcript |
 | 2 | `openrouter` | the answer, from the frames and the transcript, from the model the settings name |
 | 3 | `gemini` | the video natively, where a key is configured and the source is a link or an upload |
 | 4 | `caller` | hands the source over, for a video a caller's own model takes |
@@ -157,23 +152,6 @@ said as well as on what was shown; the transcript itself stands in the video's l
   hosted API cannot reach.
 - **The `caller` rung is skipped for any video over 30 seconds** or any source the caller's transport cannot
   carry.
-
-## What a picture costs the text path
-
-A picture is read on the node's CPU, before the engine prefills, and takes nothing from the card. Measured
-on the general pack's node, a text-only request answered four times on an idle node and four times while a `read`
-look of four pages was being answered by the same node:
-
-| The node | Wall | Generated |
-|---|---|---|
-| idle | 0.9–2.3 s | 46–59 tokens/s |
-| while four pages were being read | 6.3–10.5 s | 40–51 tokens/s |
-
-The card's rows do not move: the tokens per second stay in the node's own spread. What moves is the queue —
-a picture is a request like any other, and a text request behind it waits for the reader. So a caller that
-mixes text and pictures on one node pays the pictures in waiting, not in the text's speed. The reading
-itself was 2.7 s for a screenshot, 2.9 s for a photo and 5.2 s for a scan, each including the model's
-answer.
 
 ## Which mode a caller uses
 
