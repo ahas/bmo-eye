@@ -722,8 +722,6 @@ RAMBLE_TOKENS_PER_CHAR = 3.0  # past this many tokens a character an answer is t
 REPETITION_SHARE = 0.6     # past this share of repeated four-grams an answer is a loop, not a page
 NOT_A_PAGE = -1            # what a loop is worth against a page read the right way up
 MIN_LINES = 3              # fewer lines than this answer nothing about the way up
-SET_ASIDE_AFTER = 3        # calls a node may fail in a row before the run stops asking it
-SET_ASIDE_SECONDS = 600    # how long the run leaves such a node alone before it asks it once more
 
 # What a page's answer carries in place of what is not printed text. These stand in Korean because the
 # owner reads them in the Markdown file beside the document and this script stands outside any language
@@ -777,7 +775,7 @@ class ReadError(Exception):
 
 @dataclasses.dataclass
 class Backend:
-    """One engine a page is shown to: a local node, or a hosted backend once it is allowed."""
+    """One engine a page is shown to: the vision service, or a hosted backend once it is allowed."""
 
     kind: str
     name: str
@@ -794,8 +792,8 @@ class Backend:
         return self._key
 
 
-def load_backends(settings_path: str, allow_hosted: bool, named: list[str]) -> tuple[list[Backend], list[str]]:
-    """The engines the settings name, in the order the run asks them, and what it skipped and why."""
+def load_backends(settings_path: str, allow_hosted: bool) -> tuple[list[Backend], list[str]]:
+    """The engine the settings name, and what the run skipped and why."""
     notes: list[str] = []
     path = Path(os.path.expanduser(settings_path))
     if not path.is_file():
@@ -806,15 +804,13 @@ def load_backends(settings_path: str, allow_hosted: bool, named: list[str]) -> t
         return [], [f"settings {path}: {type(exc).__name__}: {exc}"]
 
     backends: list[Backend] = []
-    for node in (raw.get("local") or {}).get("nodes") or []:
-        name = str(node.get("name") or node.get("address") or "")
-        if not node.get("address") or not node.get("model"):
-            notes.append(f"node {name or '?'} names no address or model")
-            continue
-        if named and name not in named:
-            continue
-        backends.append(Backend("local", name, f"http://{node['address']}/v1/chat/completions",
-                                str(node["model"]), str(node.get("key_file") or ""),
+    vision = raw.get("vision") or {}
+    if not (vision.get("address") and vision.get("model")):
+        notes.append("the settings name no [vision] service")
+    else:
+        address = str(vision["address"]).rstrip("/")
+        backends.append(Backend("vision", "vision", f"{address}/chat/completions",
+                                str(vision["model"]), str(vision.get("key_file") or ""),
                                 {"chat_template_kwargs": {"enable_thinking": False}}))
     if allow_hosted:
         hosted = (raw.get("hosted") or {}).get("openrouter") or {}
@@ -825,79 +821,40 @@ def load_backends(settings_path: str, allow_hosted: bool, named: list[str]) -> t
                                     {"reasoning": {"enabled": False}}))
         else:
             notes.append("the hosted backend is asked but the settings do not enable it")
-    if named:
-        missing = [name for name in named if name not in {b.name for b in backends}]
-        if missing:
-            notes.append("no settings node named: " + ", ".join(missing))
     return backends, notes
 
 
 class BackendPool:
-    """The engines a run may ask, one page at a time on each; a node that keeps failing is left alone for a while."""
+    """The engines a run may ask, their calls and failures counted; no seat is held and nothing is set
+    aside, for the one service queues its own nodes."""
 
     def __init__(self, backends: list[Backend]):
         self._backends = backends
-        self._idle = collections.deque(backends)
-        self._cond = threading.Condition()
         self._failures = {backend.name: 0 for backend in backends}
-        self._setaside: dict[str, tuple[str, float]] = {}
-        self._times_aside: collections.Counter = collections.Counter()
         self._calls: collections.Counter = collections.Counter()
         self._seconds: collections.Counter = collections.Counter()
         self._tokens_out: collections.Counter = collections.Counter()
 
-    def size(self, kind: str = "local") -> int:
-        return sum(1 for backend in self._backends if backend.kind == kind)
-
-    def _resting(self, name: str) -> bool:
-        """Whether a node is still set aside; one whose time is up gets a single failure's worth of patience."""
-        held = self._setaside.get(name)
-        if held is None:
-            return False
-        if time.time() < held[1]:
-            return True
-        del self._setaside[name]
-        self._failures[name] = SET_ASIDE_AFTER - 1
-        return False
-
-    def acquire(self, wait: int = 900, kind: str = "local") -> Backend | None:
-        """An engine of this kind no other thread holds, or None where none is named or none came free in `wait`."""
-        deadline = time.time() + wait
-        with self._cond:
-            while True:
-                if not any(backend.kind == kind for backend in self._backends):
-                    return None
-                for backend in list(self._idle):
-                    if backend.kind == kind and not self._resting(backend.name):
-                        self._idle.remove(backend)
-                        return backend
-                left = deadline - time.time()
-                if left <= 0:
-                    return None
-                self._cond.wait(min(5.0, left))
+    def acquire(self, kind: str = "vision") -> Backend | None:
+        """The engine of this kind, or None where none is named."""
+        for backend in self._backends:
+            if backend.kind == kind:
+                return backend
+        return None
 
     def release(self, backend: Backend, ok: bool, seconds: float = 0.0,
-                output_tokens: int = 0, reason: str | None = None) -> None:
-        with self._cond:
-            self._calls[backend.name] += 1
-            self._seconds[backend.name] += seconds
-            self._tokens_out[backend.name] += output_tokens
-            if ok:
-                self._failures[backend.name] = 0
-            else:
-                self._failures[backend.name] += 1
-                if self._failures[backend.name] >= SET_ASIDE_AFTER:
-                    self._setaside[backend.name] = ((reason or "failed")[:200], time.time() + SET_ASIDE_SECONDS)
-                    self._times_aside[backend.name] += 1
-            self._idle.append(backend)
-            self._cond.notify_all()
+                output_tokens: int = 0) -> None:
+        self._calls[backend.name] += 1
+        self._seconds[backend.name] += seconds
+        self._tokens_out[backend.name] += output_tokens
+        if ok:
+            self._failures[backend.name] = 0
+        else:
+            self._failures[backend.name] += 1
 
     def report(self) -> dict:
-        with self._cond:
-            return {"calls": dict(self._calls), "seconds": {k: round(v, 1) for k, v in self._seconds.items()},
-                    "output_tokens": dict(self._tokens_out), "failures": dict(self._failures),
-                    "set_aside": {name: held[0] for name, held in self._setaside.items()},
-                    "times_set_aside": dict(self._times_aside)}
+        return {"calls": dict(self._calls), "seconds": {k: round(v, 1) for k, v in self._seconds.items()},
+                "output_tokens": dict(self._tokens_out), "failures": dict(self._failures)}
 
 
 def ask_backend(backend: Backend, pictures: list[Path], prompt: str, max_tokens: int,
@@ -943,37 +900,33 @@ def ask_backend(backend: Backend, pictures: list[Path], prompt: str, max_tokens:
 
 
 def ask_engine(pool: BackendPool, pictures: list[Path], prompt: str, max_tokens: int,
-               timeout: int, kind: str = "local") -> dict:
-    """One picture read by the first engine of this kind that answers it, trying the others as each fails.
+               timeout: int, kind: str = "vision") -> dict:
+    """One picture read by the engine of this kind.
 
     The hosted backend is asked only where the caller names it: its words leave this machine.
     """
-    last: str | None = None
-    for _ in range(max(1, pool.size(kind))):
-        backend = pool.acquire(timeout * 3, kind)
-        if backend is None:
-            break
-        started = time.time()
-        answer: dict | None = None
-        reason: str | None = None
-        try:
-            answer = ask_backend(backend, pictures, prompt, max_tokens, timeout)
-        except ReadError as exc:
-            reason = str(exc)
-        except Exception as exc:  # a node that answers oddly must not hold its seat from the run
-            reason = f"{type(exc).__name__}: {exc}"
-        finally:
-            # The seat is given back whatever the call did with it, or the run waits on a node nobody holds.
-            pool.release(backend, ok=answer is not None, seconds=time.time() - started,
-                         output_tokens=(answer or {}).get("output_tokens") or 0, reason=reason)
-        if answer is None:
-            last = reason
-            continue
-        answer["backend"] = backend.name
-        answer["kind"] = backend.kind
-        answer["model"] = backend.model
-        return answer
-    raise ReadError(last or f"no {kind} engine answered: none is named, every one is set aside, or none came free")
+    backend = pool.acquire(kind)
+    if backend is None:
+        raise ReadError(f"no {kind} engine is named")
+    started = time.time()
+    answer: dict | None = None
+    reason: str | None = None
+    try:
+        answer = ask_backend(backend, pictures, prompt, max_tokens, timeout)
+    except ReadError as exc:
+        reason = str(exc)
+    except Exception as exc:  # a service that answers oddly must not stop the run over one page
+        reason = f"{type(exc).__name__}: {exc}"
+    finally:
+        # The call is counted whatever it did, so the run's totals stand.
+        pool.release(backend, ok=answer is not None, seconds=time.time() - started,
+                     output_tokens=(answer or {}).get("output_tokens") or 0)
+    if answer is None:
+        raise ReadError(reason)
+    answer["backend"] = backend.name
+    answer["kind"] = backend.kind
+    answer["model"] = backend.model
+    return answer
 
 
 # ---------------------------------------------------------------- the run-start engine check
@@ -1010,9 +963,8 @@ def make_probe_picture(work: Path) -> Path:
 
 
 def check_backend(backend: Backend, probe_png: Path, timeout: int) -> dict:
-    """What one node serves and whether it reads a picture: its own name first, then the probe's words."""
-    info = {"served": [], "model": backend.model, "engine": None, "model_file": None,
-            "probe": None, "seconds": None}
+    """What the service serves and whether it reads a picture: the models it serves first, then the probe's words."""
+    info = {"served": [], "model": backend.model, "probe": None, "seconds": None}
     started = time.time()
     try:
         served = [str(model.get("id"))
@@ -1020,22 +972,12 @@ def check_backend(backend: Backend, probe_png: Path, timeout: int) -> dict:
                   if model.get("id")]
         info["served"] = served
         if not served:
-            info["probe"] = "the node serves no model"
+            info["probe"] = "the service serves no model"
             return info
         if backend.model not in served:
-            if len(served) == 1:
-                info["model"] = served[0]
-            else:
-                info["probe"] = (f"the settings name {backend.model}, the node serves "
-                                 + ", ".join(served))
-                return info
-        backend.model = info["model"]
-        try:
-            props = node_get(backend, "/props", timeout)
-            info["engine"] = props.get("build_info")
-            info["model_file"] = props.get("model_path")
-        except ReadError:
-            pass  # a node that reads pages but keeps no /props is still a node the run can use
+            info["probe"] = (f"the settings name {backend.model}, the service serves "
+                             + ", ".join(served))
+            return info
         answer = ask_backend(backend, [probe_png], PROBE_PROMPT, PROBE_ANSWER_TOKENS, timeout)
         read_back = " ".join(answer["text"].split()).upper()
         if PROBE_TEXT in read_back:
@@ -1044,29 +986,29 @@ def check_backend(backend: Backend, probe_png: Path, timeout: int) -> dict:
             info["probe"] = f"the probe picture answered: {answer['text'].strip()[:120]}"
     except ReadError as exc:
         info["probe"] = str(exc)
-    except Exception as exc:  # a node that answers oddly is set aside with what it did, not a stack trace
+    except Exception as exc:  # a service that answers oddly is set aside with what it did, not a stack trace
         info["probe"] = f"{type(exc).__name__}: {exc}"
     info["seconds"] = round(time.time() - started, 1)
     return info
 
 
 def check_engines(backends: list[Backend], timeout: int) -> tuple[list[Backend], dict]:
-    """Ask each local node what it serves and to read a probe picture; keep the nodes that read it."""
-    nodes = [backend for backend in backends if backend.kind == "local"]
-    if not nodes:
+    """Ask the service what it serves and to read a probe picture; keep the service that reads it."""
+    services = [backend for backend in backends if backend.kind == "vision"]
+    if not services:
         return backends, {}
     work = Path(tempfile.mkdtemp(prefix="eye-probe-"))
     try:
         probe_png = make_probe_picture(work)
-        with concurrent.futures.ThreadPoolExecutor(max_workers=len(nodes)) as threads:
-            infos = list(threads.map(lambda backend: check_backend(backend, probe_png, timeout), nodes))
+        with concurrent.futures.ThreadPoolExecutor(max_workers=len(services)) as threads:
+            infos = list(threads.map(lambda backend: check_backend(backend, probe_png, timeout), services))
     finally:
         for leftover in work.glob("*"):
             leftover.unlink(missing_ok=True)
         work.rmdir()
-    report = {backend.name: info for backend, info in zip(nodes, infos)}
+    report = {backend.name: info for backend, info in zip(services, infos)}
     good = [backend for backend in backends
-            if backend.kind != "local" or report[backend.name]["probe"] == "ok"]
+            if backend.kind != "vision" or report[backend.name]["probe"] == "ok"]
     return good, report
 
 
@@ -2536,8 +2478,8 @@ def open_engines(args: argparse.Namespace, needed: bool) -> tuple[BackendPool | 
 
 
 def engine_key(checked: dict, hosted: bool) -> str | None:
-    """Which engines a page was asked of: the nodes that answered the probe with the model file each serves."""
-    served = sorted(f"{name}={info.get('model_file') or info.get('model')}" for name, info in checked.items()
+    """Which engine a page was asked of: the service that answered the probe with the model it serves."""
+    served = sorted(f"{name}={info.get('model')}" for name, info in checked.items()
                     if info.get("probe") == "ok")
     return hashlib.sha256(json.dumps([served, hosted]).encode()).hexdigest()[:16] if served else None
 
