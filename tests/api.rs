@@ -1396,6 +1396,37 @@ async fn a_store_made_before_a_look_kept_its_subject_gains_the_column_and_keeps_
   let _ = std::fs::remove_dir_all(&dir);
 }
 
+#[test]
+fn a_look_recorded_while_a_backend_still_named_its_node_still_reads() {
+  let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
+    .join(format!("bmo-eye-old-node-{}", std::process::id()));
+  let _ = std::fs::remove_dir_all(&dir);
+  std::fs::create_dir_all(&dir).unwrap();
+  rusqlite::Connection::open(dir.join("eye.db"))
+    .unwrap()
+    .execute_batch(
+      r#"create table looks (
+         id integer primary key autoincrement, mode text not null, state text not null,
+         question text not null, sources text not null, options text not null,
+         backend text, chain text not null, answer text, speech text, frames text, pages text,
+         usage text not null, error text, labels text not null,
+         created_at integer not null, started_at integer, ended_at integer);
+       insert into looks (mode, state, question, sources, options, backend, chain, usage, labels, created_at)
+       values ('see', 'done', 'what?', '[]', '{}',
+         '{"name":"local","node":"n6","model":null}',
+         '[{"backend":"local","node":"n6","state":"answered","ms":12}]',
+         '{}', '{}', 1);"#,
+    )
+    .unwrap();
+  let store = Store::open(&dir).unwrap();
+  let look = store.look(1).unwrap();
+  assert_eq!(look.backend.as_ref().unwrap().name, "local");
+  assert_eq!(look.chain[0].backend, "local");
+  assert_eq!(look.chain[0].state, "answered");
+  assert_eq!(look.chain[0].ms, 12);
+  let _ = std::fs::remove_dir_all(&dir);
+}
+
 const KEYS: [(&str, &str); 4] = [
   ("key-agency", "agency"),
   ("key-paint", "paint"),

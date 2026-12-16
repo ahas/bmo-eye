@@ -36,8 +36,7 @@
         "additionalProperties": false,
         "required": ["backend", "state", "ms"],
         "properties": {
-          "backend": { "type": "string", "enum": ["local", "openrouter", "gemini", "caller"] },
-          "node": { "type": ["string", "null"] },
+          "backend": { "type": "string", "enum": ["vision", "openrouter", "gemini", "caller"] },
           "model": { "type": ["string", "null"] },
           "state": { "type": "string", "enum": ["answered", "failed", "skipped", "handed-off"] },
           "reason": { "type": ["string", "null"] },
@@ -48,12 +47,11 @@
     "labels": { "type": "object", "additionalProperties": { "type": "string" } },
     "backend": {
       "type": ["object", "null"],
-      "description": "The backend that answered: the chain's rung, its node and its model.",
+      "description": "The backend that answered: the chain's rung and its model.",
       "additionalProperties": false,
       "required": ["name"],
       "properties": {
-        "name": { "type": "string", "enum": ["local", "openrouter", "gemini", "caller"] },
-        "node": { "type": ["string", "null"] },
+        "name": { "type": "string", "enum": ["vision", "openrouter", "gemini", "caller"] },
         "model": { "type": ["string", "null"] }
       }
     },

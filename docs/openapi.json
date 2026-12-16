@@ -45,12 +45,6 @@
           },
           "name": {
             "type": "string"
-          },
-          "node": {
-            "type": [
-              "string",
-              "null"
-            ]
           }
         },
         "required": [
@@ -73,12 +67,6 @@
           "ms": {
             "format": "int64",
             "type": "integer"
-          },
-          "node": {
-            "type": [
-              "string",
-              "null"
-            ]
           },
           "reason": {
             "type": [
@@ -108,12 +96,6 @@
           },
           "name": {
             "type": "string"
-          },
-          "node": {
-            "type": [
-              "string",
-              "null"
-            ]
           },
           "reason": {
             "type": [

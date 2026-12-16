@@ -194,7 +194,6 @@ impl Chain {
     {
       chain.push(ChainEntry {
         backend: "vision".into(),
-        node: None,
         model: None,
         state: "skipped".into(),
         reason: Some(VISION_UNNAMED.into()),
@@ -205,7 +204,6 @@ impl Chain {
       let started = std::time::Instant::now();
       let mut entry = ChainEntry {
         backend: rung.name().into(),
-        node: None,
         model: rung.model(),
         state: "failed".into(),
         reason: None,
@@ -227,7 +225,6 @@ impl Chain {
           return Outcome {
             backend: Some(BackendRef {
               name: "caller".into(),
-              node: None,
               model: None,
             }),
             chain,
@@ -246,7 +243,6 @@ impl Chain {
             return answered(
               chain,
               rung.name(),
-              None,
               rung.model(),
               reply,
               material,
@@ -284,7 +280,6 @@ fn takes_pictures(mode: Mode, material: &Material) -> Result<(), String> {
 fn answered(
   chain: Vec<ChainEntry>,
   name: &str,
-  node: Option<String>,
   model: Option<String>,
   reply: Reply,
   material: &Material,
@@ -293,7 +288,6 @@ fn answered(
   Outcome {
     backend: Some(BackendRef {
       name: name.into(),
-      node,
       model,
     }),
     chain,
@@ -321,16 +315,17 @@ fn ran_out(chain: &[ChainEntry]) -> String {
   format!("every backend of the chain failed: {}", rung_reasons(chain).join("; "))
 }
 
-/// Each rung of a chain report as a sentence: the backend and its node, what it did, and why.
+/// Each rung of a chain report as a sentence: the backend, what it did, and why.
 pub fn rung_reasons(chain: &[ChainEntry]) -> Vec<String> {
   chain
     .iter()
     .map(|entry| {
-      let rung = match &entry.node {
-        Some(node) => format!("{} {node}", entry.backend),
-        None => entry.backend.clone(),
-      };
-      format!("{rung} {}: {}", entry.state, entry.reason.as_deref().unwrap_or("no reason given"))
+      format!(
+        "{} {}: {}",
+        entry.backend,
+        entry.state,
+        entry.reason.as_deref().unwrap_or("no reason given")
+      )
     })
     .collect()
 }
@@ -444,7 +439,8 @@ async fn answer(
   });
   body[thinking_off.0] = thinking_off.1;
   let started = std::time::Instant::now();
-  // The node is waited for however long it reads: the call ends with its answer or its connection.
+  // The vision service's own queue is waited for however long it reads: the call ends with its answer or
+  // its connection.
   let resp = reqwest::Client::new()
     .post(&url)
     .bearer_auth(key)
@@ -566,7 +562,6 @@ pub async fn modes(settings: &Settings) -> Vec<ModeInfo> {
       };
       rungs.push(ChainRung {
         name: rung.name().into(),
-        node: None,
         model: rung.model(),
         state,
         reason,

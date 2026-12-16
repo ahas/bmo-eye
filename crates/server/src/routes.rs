@@ -173,17 +173,9 @@ fn no_backend_reached(rungs: &[&ChainRung]) -> String {
   format!("no backend of any chain could be reached: {found}")
 }
 
-/// One rung of a mode's chain as a sentence: its name, the node it stands on, what it is and why.
+/// One rung of a mode's chain as a sentence: its name, what it is and why.
 fn rung_words(rung: &ChainRung) -> String {
-  let where_it_stands = match &rung.node {
-    Some(node) => format!("{} {node}", rung.name),
-    None => rung.name.clone(),
-  };
-  format!(
-    "{where_it_stands} {}: {}",
-    rung.state,
-    rung.reason.as_deref().unwrap_or("no reason given")
-  )
+  format!("{} {}: {}", rung.name, rung.state, rung.reason.as_deref().unwrap_or("no reason given"))
 }
 
 async fn health(State(app): State<Arc<App>>) -> Response {

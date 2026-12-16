@@ -292,16 +292,7 @@ async fn command(step: Eye) -> Result<(), String> {
       } else {
         for l in page.items {
           let backend = l.backend.as_ref().map(|b| b.name.clone()).unwrap_or_else(|| "-".into());
-          let node = l.backend.as_ref().and_then(|b| b.node.clone()).unwrap_or_else(|| "-".into());
-          println!(
-            "#{} {} {} {} {} {}ms",
-            l.id,
-            l.mode,
-            l.state,
-            backend,
-            node,
-            l.usage.total_ms.unwrap_or(0)
-          );
+          println!("#{} {} {} {} {}ms", l.id, l.mode, l.state, backend, l.usage.total_ms.unwrap_or(0));
         }
       }
       Ok(())
@@ -324,9 +315,8 @@ async fn command(step: Eye) -> Result<(), String> {
           println!("{}:", m.mode);
           for r in m.chain {
             println!(
-              "  {:<10} {:<4} {:<40} {}{}",
+              "  {:<10} {:<40} {}{}",
               r.name,
-              r.node.clone().unwrap_or_default(),
               r.model.clone().unwrap_or_default(),
               r.state,
               r.reason.map(|x| format!(" ({x})")).unwrap_or_default()
@@ -380,7 +370,7 @@ async fn put(
 
 async fn show(client: EyeClient, new: NewLook, wait: i64, json: bool) -> Result<(), String> {
   let mut look = client.create(&new, wait * 1000).await?;
-  // Any wait but none waits for the look's end, however long its node takes.
+  // Any wait but none waits for the look's end, however long its backend takes.
   if wait > 0 {
     while look.state == "queued" || look.state == "running" {
       tokio::time::sleep(std::time::Duration::from_millis(500)).await;
@@ -397,11 +387,7 @@ async fn show(client: EyeClient, new: NewLook, wait: i64, json: bool) -> Result<
     if let Some(s) = &look.speech {
       eprintln!("[speech] {}", s.text.chars().take(200).collect::<String>());
     }
-    let backend = look
-      .backend
-      .as_ref()
-      .map(|b| format!("{} {}", b.name, b.node.clone().unwrap_or_default()))
-      .unwrap_or_else(|| "-".into());
+    let backend = look.backend.as_ref().map(|b| b.name.clone()).unwrap_or_else(|| "-".into());
     let whole = look.ended_at.zip(Some(look.created_at)).map(|(e, c)| e - c).unwrap_or(0);
     eprintln!(
       "[look {} {} {} {}ms whole {}ms]{}",

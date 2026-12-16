@@ -170,8 +170,6 @@ impl Default for Options {
 pub struct BackendRef {
   pub name: String,
   #[serde(skip_serializing_if = "Option::is_none")]
-  pub node: Option<String>,
-  #[serde(skip_serializing_if = "Option::is_none")]
   pub model: Option<String>,
 }
 
@@ -180,8 +178,6 @@ pub struct BackendRef {
 #[serde(rename_all = "camelCase")]
 pub struct ChainEntry {
   pub backend: String,
-  #[serde(skip_serializing_if = "Option::is_none")]
-  pub node: Option<String>,
   #[serde(skip_serializing_if = "Option::is_none")]
   pub model: Option<String>,
   pub state: String,
@@ -511,8 +507,6 @@ pub struct Upload {
 #[serde(rename_all = "camelCase")]
 pub struct ChainRung {
   pub name: String,
-  #[serde(skip_serializing_if = "Option::is_none")]
-  pub node: Option<String>,
   #[serde(skip_serializing_if = "Option::is_none")]
   pub model: Option<String>,
   pub state: String,

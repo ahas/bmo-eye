@@ -10,7 +10,7 @@ use crate::config::{Settings, expand};
 use crate::ground::Ground;
 use crate::store::Store;
 
-/// One picture on its way to a node.
+/// One picture on its way to a backend.
 #[derive(Debug, Clone)]
 pub struct ImagePart {
   pub bytes: Vec<u8>,
