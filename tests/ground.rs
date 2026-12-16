@@ -765,7 +765,7 @@ async fn looks() -> Looks {
 async fn looks_by(ffmpeg: Option<&str>) -> Looks {
   let service = match ffmpeg {
     Some(program) => crate::api::service_running(crate::api::counting(), program).await,
-    None => crate::api::service_with(vec![("stand-in", crate::api::counting())], None).await,
+    None => crate::api::service_vision(crate::api::counting()).await.0,
   };
   let (a, b) = (service.dir.join("a"), service.dir.join("b"));
 

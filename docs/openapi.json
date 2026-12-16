@@ -536,7 +536,7 @@
         "description": "The mode's own options, with the defaults filled in.",
         "properties": {
           "backend": {
-            "description": "The one backend the look asks, `local` or `openrouter`; unset, the settings' chain is walked.",
+            "description": "The one backend the look asks, `vision` or `openrouter`; unset, the settings' chain is walked.",
             "type": [
               "string",
               "null"

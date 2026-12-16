@@ -22,7 +22,6 @@ use crate::chain::{Chain, modes};
 use crate::config::{Settings, expand};
 use crate::ground::Ground;
 use crate::media::{self, Material};
-use crate::pool::NodePool;
 use crate::store::{Outcome, Store};
 
 #[derive(Clone)]
@@ -30,7 +29,6 @@ pub struct App {
   pub settings: Arc<Settings>,
   pub store: Store,
   pub token: Arc<String>,
-  pub pool: Arc<NodePool>,
   /// The account service that answers for a unit's key; with none, the token alone admits a call.
   pub account: Option<Account>,
 }
@@ -150,7 +148,7 @@ pub async fn readiness(app: &Arc<App>) -> Stands {
   if let Err(why) = app.store.readable() {
     return Stands::Store { why };
   }
-  let chains = modes(&app.settings, &app.pool).await;
+  let chains = modes(&app.settings).await;
   let rungs = chains
     .iter()
     .flat_map(|chain| chain.chain.iter())
@@ -158,7 +156,7 @@ pub async fn readiness(app: &Arc<App>) -> Stands {
     .collect::<Vec<&ChainRung>>();
   // A machine with no backend set up at all answers every look by the caller's own vision, so it stands.
   let none_set_up = rungs.iter().all(|rung| rung.state == "unconfigured");
-  if !none_set_up && !rungs.iter().any(|rung| rung.state == "ready" || rung.state == "busy") {
+  if !none_set_up && !rungs.iter().any(|rung| rung.state == "ready") {
     return Stands::Backends {
       why: no_backend_reached(&rungs),
     };
@@ -532,7 +530,7 @@ async fn delete_upload(State(app): State<Arc<App>>, Path(word): Path<String>) ->
 }
 
 async fn get_modes(State(app): State<Arc<App>>) -> Response {
-  Json(modes(&app.settings, &app.pool).await).into_response()
+  Json(modes(&app.settings).await).into_response()
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -767,7 +765,7 @@ async fn prepare_and_answer(app: &Arc<App>, look: &Look, mode: Mode, ground: Opt
         images: vec![image],
         ..Material::default()
       };
-      let outcome = chain.walk(settings, &app.pool, mode, &look.options, &one, &kinds).await;
+      let outcome = chain.walk(settings, mode, &look.options, &one, &kinds).await;
       match &outcome.answer {
         Some(a) => collected.push(Page {
           page: i as i64 + 1,
@@ -792,5 +790,5 @@ async fn prepare_and_answer(app: &Arc<App>, look: &Look, mode: Mode, ground: Opt
     return outcome;
   }
   let chain = Chain::for_mode(settings, mode, &look.options);
-  chain.walk(settings, &app.pool, mode, &look.options, &material, &kinds).await
+  chain.walk(settings, mode, &look.options, &material, &kinds).await
 }

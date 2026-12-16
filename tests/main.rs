@@ -7,7 +7,6 @@ mod english;
 mod ground;
 mod media;
 mod openapi;
-mod pool;
 mod road;
 mod settings;
 mod token;

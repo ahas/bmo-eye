@@ -1,4 +1,4 @@
-//! The service's settings: where it listens, where its store stands, the local engine nodes it asks, the
+//! The service's settings: where it listens, where its store stands, the vision service it asks, the
 //! hosted backends' keys and the road to the speech node (`docs/engines.md`, 「Where the vision unit
 //! stands」).
 
@@ -13,7 +13,7 @@ pub struct Settings {
   pub root: String,
   pub token_file: String,
   #[serde(default)]
-  pub local: Local,
+  pub vision: Option<Vision>,
   #[serde(default)]
   pub hosted: Hosted,
   #[serde(default)]
@@ -24,25 +24,14 @@ pub struct Settings {
   pub gate: Gate,
 }
 
-/// The local OpenAI-compatible engine nodes a look asks first, in order. None is named by default: with the
-/// list empty the chain starts at the hosted backends.
-#[derive(Debug, Clone, Default, Deserialize)]
-pub struct Local {
-  #[serde(default)]
-  pub nodes: Vec<Node>,
-}
-
-/// One local engine node: its name, where it answers, the key it takes, and the model name it carries.
-/// `images` says the node reads pictures though its `/health` does not say so, as an engine whose health
-/// answer leaves out the vision it carries.
+/// The vision service the settings name: the base address its API answers on through `/v1`, the model it
+/// serves, and the file its bearer key stands in. None is named by default: with no `[vision]` section the
+/// chain starts at the hosted backends, and a section present must carry all three of these keys.
 #[derive(Debug, Clone, Deserialize)]
-pub struct Node {
-  pub name: String,
+pub struct Vision {
   pub address: String,
   pub model: String,
   pub key_file: String,
-  #[serde(default)]
-  pub images: bool,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]

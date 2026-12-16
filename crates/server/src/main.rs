@@ -7,10 +7,8 @@ use std::sync::Arc;
 use bmo_eye_client::*;
 use clap::{Parser, Subcommand};
 use eye_server::admission::Account;
-use eye_server::chain;
 use eye_server::config::{Settings, expand};
 use eye_server::ground::{Ground, agent_of};
-use eye_server::pool::NodePool;
 use eye_server::routes::{App, app};
 use eye_server::store::Store;
 use eye_server::token::read_or_make_token;
@@ -22,7 +20,7 @@ use eye_server::tool::{
 #[command(
   name = "bmo-eye",
   version = eye_server::VERSION,
-  about = "The vision unit: see, read and watch, through local engine nodes and hosted backends"
+  about = "The vision unit: see, read and watch, through a vision service and hosted backends"
 )]
 struct Cli {
   #[command(subcommand)]
@@ -108,7 +106,7 @@ struct Put {
   json: bool,
   #[arg(long)]
   no_tables: bool,
-  /// The one backend asked, `local` or `openrouter`; unset, the settings' chain is walked.
+  /// The one backend asked, `vision` or `openrouter`; unset, the settings' chain is walked.
   #[arg(long)]
   backend: Option<String>,
   /// The OpenRouter model asked; named alone, it asks OpenRouter.
@@ -145,7 +143,7 @@ struct Watching {
   wait: i64,
   #[arg(long)]
   json: bool,
-  /// The one backend asked, `local` or `openrouter`; unset, the settings' chain is walked.
+  /// The one backend asked, `vision` or `openrouter`; unset, the settings' chain is walked.
   #[arg(long)]
   backend: Option<String>,
   /// The OpenRouter model asked; named alone, it asks OpenRouter.
@@ -220,13 +218,11 @@ async fn serve(settings: Option<PathBuf>) -> Result<(), String> {
   let token = read_or_make_token(&expand(&settings.token_file))?;
   let store = Store::open(&root)?;
   let listen = settings.listen.clone();
-  let pool = Arc::new(NodePool::new(chain::local_rungs(&settings)));
   let account = Account::of(&settings)?;
   let app = app(App {
     settings: Arc::new(settings),
     store: store.clone(),
     token: Arc::new(token),
-    pool,
     account: account.clone(),
   });
   let listener = tokio::net::TcpListener::bind(&listen).await.map_err(|e| format!("{listen}: {e}"))?;

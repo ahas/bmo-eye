@@ -1,4 +1,4 @@
-//! The chain a look walks: the local engine nodes the settings name, then OpenRouter, then the caller's own
+//! The chain a look walks: the vision service the settings name, then OpenRouter, then the caller's own
 //! model, or the one backend the look names before the caller (`docs/modes.md`). Each rung answers whether it
 //! takes the look, and what it answers.
 
@@ -6,7 +6,6 @@ use bmo_eye_client::*;
 
 use crate::config::{Settings, expand};
 use crate::media::{Material, message};
-use crate::pool::NodePool;
 use crate::store::Outcome;
 
 /// Why a hosted rung switched on asks nothing: the settings name no model for it.
@@ -14,18 +13,15 @@ const OPENROUTER_UNNAMED: &str = "no OpenRouter model is named (hosted.openroute
 const GEMINI_UNNAMED: &str = "no Gemini model is named (hosted.gemini.model)";
 
 const OPENROUTER_OFF: &str = "OpenRouter is switched off in the settings (hosted.openrouter.enabled)";
-const LOCAL_UNNAMED: &str = "no local node is named in the settings";
+const VISION_UNNAMED: &str = "no vision service is named in the settings";
 
 /// One rung of a mode's chain.
 #[derive(Debug, Clone)]
 pub enum Rung {
-  Local {
-    node: String,
+  Vision {
     address: String,
     model: String,
     key_file: String,
-    /// The node reads pictures though its health answer does not say so.
-    images: bool,
   },
   OpenRouter {
     address: String,
@@ -54,44 +50,29 @@ pub struct Reply {
 impl Rung {
   pub fn name(&self) -> &'static str {
     match self {
-      Rung::Local { .. } => "local",
+      Rung::Vision { .. } => "vision",
       Rung::OpenRouter { .. } => "openrouter",
       Rung::Gemini { .. } => "gemini",
       Rung::Caller => "caller",
     }
   }
 
-  pub fn node(&self) -> Option<String> {
-    match self {
-      Rung::Local { node, .. } => Some(node.clone()),
-      _ => None,
-    }
-  }
-
   pub fn model(&self) -> Option<String> {
     match self {
-      Rung::Local { model, .. } => Some(model.clone()),
+      Rung::Vision { model, .. } => Some(model.clone()),
       Rung::OpenRouter { model, .. } | Rung::Gemini { model, .. } => model.clone(),
       Rung::Caller => None,
     }
   }
 }
 
-/// The local rungs, one per node the settings name, in their order. The chain and the node pool are both
-/// built from these, so a pool node and its rung are the same node in the same place.
-pub fn local_rungs(settings: &Settings) -> Vec<Rung> {
-  settings
-    .local
-    .nodes
-    .iter()
-    .map(|n| Rung::Local {
-      node: n.name.clone(),
-      address: n.address.clone(),
-      model: n.model.clone(),
-      key_file: n.key_file.clone(),
-      images: n.images,
-    })
-    .collect()
+/// The vision rung the settings name, or none where the settings name no `[vision]` section.
+pub fn vision_rungs(settings: &Settings) -> Option<Rung> {
+  settings.vision.as_ref().map(|v| Rung::Vision {
+    address: v.address.clone(),
+    model: v.model.clone(),
+    key_file: v.key_file.clone(),
+  })
 }
 
 /// A look's chain.
@@ -109,11 +90,14 @@ impl Chain {
     };
     let named = options.backend.as_deref().or(options.model.as_ref().map(|_| "openrouter"));
     let mut rungs: Vec<Rung> = match named {
-      Some("local") => local_rungs(settings),
+      Some("vision") => vision_rungs(settings).into_iter().collect(),
       // A named rung stands though the settings switch it off, so the chain says why it was not asked.
       Some(_) => vec![openrouter(options.model.clone())],
       None => {
-        let mut rungs = local_rungs(settings);
+        let mut rungs = vec![];
+        if let Some(rung) = vision_rungs(settings) {
+          rungs.push(rung);
+        }
         if settings.hosted.openrouter.enabled {
           rungs.push(openrouter(None));
         }
@@ -140,7 +124,14 @@ impl Chain {
     source_kinds: &[String],
   ) -> Result<(), String> {
     match rung {
-      Rung::Local { .. } => takes_local(mode, material),
+      Rung::Vision { key_file, .. } => {
+        takes_pictures(mode, material)?;
+        let path = expand(key_file);
+        match std::fs::read_to_string(&path) {
+          Ok(k) if !k.trim().is_empty() => Ok(()),
+          _ => Err(format!("no vision key stands at {}", path.display())),
+        }
+      }
       Rung::OpenRouter {
         key_file, model, ..
       } => {
@@ -184,98 +175,37 @@ impl Chain {
     }
   }
 
-  /// Walk the chain and answer from the first backend that does. The local nodes are asked through the
-  /// pool: a free node is taken and the look sent to it, and a node that fails is let go and the next
-  /// free node asked, each node at most once. The hosted backends are asked in their order after them.
+  /// Walk the chain and answer from the first backend that does. Every rung is asked in its order: the
+  /// vision service first where the settings name one, then the hosted backends. A look waits on the
+  /// vision service's own queue to its end; a rung that cannot be reached, answers no 2xx or is refused
+  /// fails, and the next rung is asked.
   pub async fn walk(
     &self,
     settings: &Settings,
-    pool: &NodePool,
     mode: Mode,
     options: &Options,
     material: &Material,
     source_kinds: &[String],
   ) -> Outcome {
     let mut chain: Vec<ChainEntry> = Vec::new();
-    // The local nodes, asked through the pool: one free node at a time, each node at most once.
-    if pool.is_empty() && options.backend.as_deref() == Some("local") {
+    // A look naming the vision service where the settings name none says so, as a rung that was not asked.
+    if options.backend.as_deref() == Some("vision")
+      && !self.rungs.iter().any(|rung| matches!(rung, Rung::Vision { .. }))
+    {
       chain.push(ChainEntry {
-        backend: "local".into(),
+        backend: "vision".into(),
         node: None,
         model: None,
         state: "skipped".into(),
-        reason: Some(LOCAL_UNNAMED.into()),
+        reason: Some(VISION_UNNAMED.into()),
         ms: 0,
       });
     }
-    if !pool.is_empty() && self.rungs.iter().any(|rung| matches!(rung, Rung::Local { .. })) {
-      match takes_local(mode, material) {
-        Err(why) => chain.push(ChainEntry {
-          backend: "local".into(),
-          node: None,
-          model: None,
-          state: "skipped".into(),
-          reason: Some(why),
-          ms: 0,
-        }),
-        Ok(()) => {
-          let mut tried: Vec<usize> = Vec::new();
-          loop {
-            let guard = match pool.acquire(&tried).await {
-              Some(guard) => guard,
-              None => break,
-            };
-            let started = std::time::Instant::now();
-            let rung = guard.rung().clone();
-            let node = rung.node();
-            let model = rung.model();
-            let index = guard.index();
-            let replied = answer(settings, &rung, mode, options, material)
-              .await
-              .and_then(|reply| shaped(reply, &options.format));
-            drop(guard);
-            match replied {
-              Ok(reply) => {
-                chain.push(ChainEntry {
-                  backend: "local".into(),
-                  node: node.clone(),
-                  model: model.clone(),
-                  state: "answered".into(),
-                  reason: reply.cut.clone(),
-                  ms: started.elapsed().as_millis() as i64,
-                });
-                return answered(
-                  chain,
-                  "local",
-                  node,
-                  model,
-                  reply,
-                  material,
-                  answer_format(mode, &options.format),
-                );
-              }
-              Err(why) => {
-                chain.push(ChainEntry {
-                  backend: "local".into(),
-                  node,
-                  model,
-                  state: "failed".into(),
-                  reason: Some(why),
-                  ms: started.elapsed().as_millis() as i64,
-                });
-                tried.push(index);
-              }
-            }
-          }
-        }
-      }
-    }
-    // The hosted backends, in their order.
-    for rung in self.rungs.iter().filter(|rung| !matches!(rung, Rung::Local { .. })) {
+    for rung in &self.rungs {
       let started = std::time::Instant::now();
       let mut entry = ChainEntry {
         backend: rung.name().into(),
-        node: rung.node(),
+        node: None,
         model: rung.model(),
         state: "failed".into(),
         reason: None,
@@ -316,7 +246,7 @@ impl Chain {
             return answered(
               chain,
               rung.name(),
-              rung.node(),
+              None,
               rung.model(),
               reply,
               material,
@@ -340,9 +270,9 @@ impl Chain {
   }
 }
 
-/// Whether a local node takes the look at all. The rule is the same for every node, so the pool asks it
-/// once for the whole local phase instead of per node.
-fn takes_local(mode: Mode, material: &Material) -> Result<(), String> {
+/// Whether a picture-reading backend takes the look at all: a look with no picture asks nothing of it,
+/// save a `read` look, whose pages may stand in the question alone.
+fn takes_pictures(mode: Mode, material: &Material) -> Result<(), String> {
   if material.images.is_empty() && mode != Mode::Read {
     return Err("no picture was taken from the source".into());
   }
@@ -478,13 +408,12 @@ async fn answer(
   // Each backend turns its thinking off through its own field; a model left thinking spends the token cap on
   // the thought and is cut before it answers.
   let (url, key_file, model, thinking_off) = match rung {
-    Rung::Local {
+    Rung::Vision {
       address,
       model,
       key_file,
-      ..
     } => (
-      format!("http://{address}/v1/chat/completions"),
+      format!("{address}/chat/completions"),
       key_file,
       model,
       ("chat_template_kwargs", serde_json::json!({"enable_thinking": false})),
@@ -577,33 +506,30 @@ fn whole_answer(value: &serde_json::Value, cap: i64) -> Result<(String, Option<S
   Ok((content.to_string(), cut))
 }
 
-/// The chains as `GET /modes` shows them: what each rung is and whether it stands now. A local node that
-/// reads a look now stands `busy`.
-pub async fn modes(settings: &Settings, pool: &NodePool) -> Vec<ModeInfo> {
+/// The chains as `GET /modes` shows them: what each rung is and whether it stands now.
+pub async fn modes(settings: &Settings) -> Vec<ModeInfo> {
   let mut out = Vec::new();
   for mode in [Mode::See, Mode::Read, Mode::Watch] {
     let chain = Chain::for_mode(settings, mode, &Options::default());
     let mut rungs = Vec::new();
-    let mut local = 0;
     for rung in &chain.rungs {
       let (state, reason) = match rung {
-        Rung::Local {
-          address, images, ..
+        Rung::Vision {
+          address,
+          model,
+          key_file,
         } => {
-          if pool.busy(local) {
-            ("busy".to_string(), Some("the node reads a look now".to_string()))
-          } else {
-            match reqwest::Client::new().get(format!("http://{address}/health")).send().await {
-              Ok(r) if r.status().is_success() => match r.json::<serde_json::Value>().await {
-                Ok(v) if *images || v.get("images").and_then(|i| i.as_bool()) == Some(true) => {
-                  ("ready".to_string(), None)
-                }
-                Ok(_) => ("down".to_string(), Some("the node reads no pictures".to_string())),
-                Err(e) => ("down".to_string(), Some(e.to_string())),
-              },
-              Ok(r) => ("down".to_string(), Some(format!("the node answered {}", r.status()))),
-              Err(e) => ("down".to_string(), Some(e.to_string())),
+          let path = expand(key_file);
+          match std::fs::read_to_string(&path).map(|k| k.trim().to_string()) {
+            Ok(k) if k.is_empty() => {
+              ("unconfigured".to_string(), Some(format!("no key stands at {}", path.display())))
             }
+            Ok(k) => match vision_models(address, &k).await {
+              Ok(listed) if listed.iter().any(|m| m == model) => ("ready".to_string(), None),
+              Ok(_) => ("down".to_string(), Some(format!("the vision service serves no model {model}"))),
+              Err(e) => ("down".to_string(), Some(e)),
+            },
+            Err(_) => ("unconfigured".to_string(), Some(format!("no key stands at {}", path.display()))),
           }
         }
         Rung::OpenRouter { model: None, .. } => {
@@ -638,12 +564,9 @@ pub async fn modes(settings: &Settings, pool: &NodePool) -> Vec<ModeInfo> {
         },
         Rung::Caller => ("ready".to_string(), None),
       };
-      if matches!(rung, Rung::Local { .. }) {
-        local += 1;
-      }
       rungs.push(ChainRung {
         name: rung.name().into(),
-        node: rung.node(),
+        node: None,
         model: rung.model(),
         state,
         reason,
@@ -655,6 +578,31 @@ pub async fn modes(settings: &Settings, pool: &NodePool) -> Vec<ModeInfo> {
     });
   }
   out
+}
+
+/// The model ids the vision service lists at `GET {address}/models`, under its bearer key.
+async fn vision_models(address: &str, key: &str) -> Result<Vec<String>, String> {
+  let resp = reqwest::Client::new()
+    .get(format!("{address}/models"))
+    .bearer_auth(key)
+    .send()
+    .await
+    .map_err(|e| e.to_string())?;
+  if !resp.status().is_success() {
+    return Err(format!("the vision service answered {}", resp.status()));
+  }
+  let value: serde_json::Value = resp.json().await.map_err(|e| e.to_string())?;
+  let listed = value
+    .get("data")
+    .and_then(|d| d.as_array())
+    .map(|items| {
+      items
+        .iter()
+        .filter_map(|item| item.get("id").and_then(|id| id.as_str()).map(str::to_owned))
+        .collect()
+    })
+    .unwrap_or_default();
+  Ok(listed)
 }
 
 /// What OpenRouter says a key may spend, where it says anything.
