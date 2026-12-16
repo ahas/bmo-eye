@@ -695,7 +695,7 @@ def cmd_scan(args: argparse.Namespace) -> int:
 
 # ------------------------------------------------------------------ page reading
 
-# The settings that name the engine nodes, the same file the service reads (docs/engines.md).
+# The settings that name the vision service, the same file the service reads (docs/engines.md).
 DEFAULT_SETTINGS = "~/.local/share/bmo/data/eye/settings.toml"
 OPENROUTER_ADDRESS = "https://openrouter.ai/api/v1"
 
@@ -703,7 +703,7 @@ DEFAULT_DPI = 300          # the band the plan measured: 200~300 dpi over a page
 DEFAULT_MAX_SIDE = 2400    # a node's picture reader keeps ~300 tokens of a picture, so nothing above this is seen
 DEFAULT_MAX_TOKENS = 4096  # the room a page's transcription is given, as the unit's own `read` gives it
 DEFAULT_PROBE_TOKENS = 256  # the room a turn of a page is tried out in: a wrong way up rambles to its cap
-DEFAULT_TIMEOUT = 300      # a page is waited for however long its node reads
+DEFAULT_TIMEOUT = 300      # a page is waited for however long the vision service takes, its queue included
 
 # The words a node must read back from a probe picture before the run shows it a page. A node's `/health`
 # answered `images: false` and its `/v1/models` answered text-only modalities while it read pictures fine,
@@ -1334,7 +1334,7 @@ def read_page_as_text(row: dict, page: dict, source: Path, work: Path, pool: Bac
               "error": None if text else "the text layer held no words"}
     if not (page.get("images") or 0) or pool is None:
         if (page.get("images") or 0) and pool is None:
-            record["marks_error"] = "no engine is set up: the settings name no node"
+            record["marks_error"] = "no engine is set up: the settings name no vision service"
         return record
     record["calls"] = 1
     try:
@@ -1421,7 +1421,7 @@ def read_in_parts(pool: BackendPool, shown: Path, work: Path, options: argparse.
 
 
 def transcribe_picture(pool: BackendPool, shown: Path, work: Path, options: argparse.Namespace,
-                       tokens: int, way: str, kind: str = "local") -> Reading:
+                       tokens: int, way: str, kind: str = "vision") -> Reading:
     """One picture of a page read one way: whole in one call, or in overlapping parts joined."""
     if way == "parts2":
         return read_in_parts(pool, shown, work, options, tokens, 2, kind)
@@ -1466,7 +1466,7 @@ def read_page_as_picture(row: dict, page: dict, source: Path, work: Path, pool: 
 
     turned: set[int] = set()
 
-    def attempt(angle: int, way: str, kind: str = "local") -> tuple[int, Reading] | None:
+    def attempt(angle: int, way: str, kind: str = "vision") -> tuple[int, Reading] | None:
         """One way of reading the page standing one way up, kept in the page's record whatever came of it."""
         tokens = options.probe_tokens if way == "short" else options.max_tokens
         entry = {"way": way, "angle": angle, "kind": kind, "calls": 0, "characters": 0,
@@ -1556,9 +1556,9 @@ def read_page_as_picture(row: dict, page: dict, source: Path, work: Path, pool: 
         # fail. An answer cut at its room is kept as the reading only when no way reads the page whole.
         fallback = (first, how) if stands(first) else None
         angle = first[0] if first is not None else settled
-        steps = [(angle, "parts2", "local"), (angle, "whole", "local")]
-        steps += [(alternate, "whole", "local") for alternate in alternate_angles(rotation, angle)]
-        steps.append((angle, "strips4", "local"))
+        steps = [(angle, "parts2", "vision"), (angle, "whole", "vision")]
+        steps += [(alternate, "whole", "vision") for alternate in alternate_angles(rotation, angle)]
+        steps.append((angle, "strips4", "vision"))
         if options.allow_hosted:
             steps.append((angle, "whole", "hosted"))
         tried = {(entry["angle"], entry["way"], entry["kind"]) for entry in record["ways"]
@@ -1581,7 +1581,7 @@ def read_page_as_picture(row: dict, page: dict, source: Path, work: Path, pool: 
 
     record["turns_read"] = len(turned)
     if not stands(first):
-        said = [f"{entry['way']}@{entry['angle']}" + ("/" + entry["kind"] if entry["kind"] != "local" else "")
+        said = [f"{entry['way']}@{entry['angle']}" + ("/" + entry["kind"] if entry["kind"] != "vision" else "")
                 + f" {entry['verdict']}" for entry in record["ways"] if entry["way"] != "short"]
         record["error"] = ("the engine wrote past the page" if any(
             entry["verdict"] == "loop" for entry in record["ways"]) else "the page was never read") \
@@ -1705,7 +1705,7 @@ def read_document(row: dict, pool: BackendPool | None, options: argparse.Namespa
                 continue
             if pool is None:
                 keep({"n": page["n"], "method": "engine", "text": "", "markers": {},
-                      "error": "no engine is set up: the settings name no node"})
+                      "error": "no engine is set up: the settings name no vision service"})
                 continue
             try:
                 keep(read_page_as_picture(row, page, source, work, pool, options))
@@ -2462,16 +2462,13 @@ def run_folder(args: argparse.Namespace) -> Path:
 
 def open_engines(args: argparse.Namespace, needed: bool) -> tuple[BackendPool | None, dict, list[str]]:
     """The engines the run was given, each checked by a picture it must read, and the pool that asks them."""
-    backends, notes = load_backends(args.settings, args.allow_hosted,
-                                    [name.strip() for name in args.node.split(",") if name.strip()])
+    backends, notes = load_backends(args.settings, args.allow_hosted)
     checked: dict[str, dict] = {}
     if backends and needed:
         backends, checked = check_engines(backends, args.timeout)
         for name, info in checked.items():
             if info["probe"] == "ok":
-                print(f"  probe {name}: ok — reads as {info['model']}"
-                      + (f", {info['engine']}" if info["engine"] else "")
-                      + f", {info['seconds']}s")
+                print(f"  probe {name}: ok — reads as {info['model']}, {info['seconds']}s")
             else:
                 print(f"  probe {name}: set aside — {info['probe']}")
     return (BackendPool(backends) if (backends or checked) else None), checked, notes
@@ -2527,8 +2524,7 @@ def read_documents(args: argparse.Namespace, after=None) -> int:
     print(f"documents {len(rows)}  pages {sum(row.get('pages') or 0 for row in rows)}  "
           f"as text {text_pages}  by engine {engine_pages}  text pages with a picture {pictured}"
           + (f"  shared {shared_count} copies read once with their originals" if shared_count else ""))
-    backends, notes = load_backends(args.settings, args.allow_hosted,
-                                    [name.strip() for name in args.node.split(",") if name.strip()])
+    backends, notes = load_backends(args.settings, args.allow_hosted)
     print(f"engines: {', '.join(b.name for b in backends) or 'none'}"
           + (f"  dpi {args.dpi}  max side {args.max_side}  tokens {args.max_tokens}" if backends else ""))
     for note in notes:
@@ -2626,7 +2622,7 @@ def read_documents(args: argparse.Namespace, after=None) -> int:
         "output_tokens": sum(page.get("output_tokens") or 0 for page in pages),
         "cut_tokens": sum(page.get("cut_tokens") or 0 for page in pages),
         "engines_checked": checked,
-        "engine": pool.report() if pool else {"calls": {}, "set_aside": {}},
+        "engine": pool.report() if pool else {"calls": {}},
         "unreadable_documents": [{"path": record.get("rel_path"), "error": record.get("error")}
                                  for record in read if record.get("status") == "error"][:200],
         "unreadable_pages": [{"path": record.get("rel_path"), "page": item["page"], "reason": item["reason"]}
@@ -2645,8 +2641,6 @@ def read_documents(args: argparse.Namespace, after=None) -> int:
           f"{summary['characters']} characters, {summary['output_tokens']} output tokens"
           + (f", {summary['shared_copies']} copies shared their originals' reading"
              if summary["shared_copies"] else ""))
-    if summary["engine"].get("set_aside"):
-        print(f"  set aside: " + ", ".join(f"{k} ({v})" for k, v in summary["engine"]["set_aside"].items()))
     print(f"wrote {args.pages}\nwrote {out / 'read-summary.json'}")
     return 0
 
@@ -2839,17 +2833,17 @@ def add_read_options(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--force", action="store_true", help="read every page again, keeping no earlier answer")
     parser.add_argument("--retry-unread", action="store_true",
                         help="ask again the pages every way failed on, though the engines are the same ones")
-    parser.add_argument("--settings", default=DEFAULT_SETTINGS, help="the settings naming the engine nodes")
-    parser.add_argument("--node", default="", help="only these nodes, by name, comma separated")
+    parser.add_argument("--settings", default=DEFAULT_SETTINGS, help="the settings naming the vision service")
     parser.add_argument("--allow-hosted", action="store_true",
-                        help="let the hosted backend read a page every local way failed on: its words leave this machine")
+                        help="let the hosted backend read a page every vision way failed on: its words leave this machine")
     parser.add_argument("--dpi", type=int, default=DEFAULT_DPI, help="the resolution a page is drawn at")
     parser.add_argument("--max-side", type=int, default=DEFAULT_MAX_SIDE,
-                        help="the longest side of the picture a node is sent")
+                        help="the longest side of the picture the vision service is sent")
     parser.add_argument("--max-tokens", type=int, default=DEFAULT_MAX_TOKENS, help="the room a page's answer is given")
     parser.add_argument("--probe-tokens", type=int, default=DEFAULT_PROBE_TOKENS,
                         help="the room a page's way up is tried out in, before it is read whole")
-    parser.add_argument("--timeout", type=int, default=DEFAULT_TIMEOUT, help="how long one call to a node is waited for")
+    parser.add_argument("--timeout", type=int, default=DEFAULT_TIMEOUT,
+                        help="how long one call to the vision service is waited for, its queue included")
     parser.add_argument("--keep-pages", action="store_true",
                         help="keep the pictures a page was drawn as, under the run folder")
 
@@ -2886,10 +2880,10 @@ def main(argv: list[str] | None = None) -> int:
     correct.add_argument("--run", default="default", help=run_help)
     correct.add_argument("--terms", default=str(TERMS_FILE), help="the file of terms, one per line")
     correct.add_argument("--jobs", type=int, default=min(8, (os.cpu_count() or 4)), help="documents at a time")
-    correct.add_argument("--settings", default=DEFAULT_SETTINGS, help="the settings naming the engine nodes")
-    correct.add_argument("--node", default="", help="only these nodes, by name, comma separated")
+    correct.add_argument("--settings", default=DEFAULT_SETTINGS, help="the settings naming the vision service")
     correct.add_argument("--allow-hosted", action="store_true", help=argparse.SUPPRESS)
-    correct.add_argument("--timeout", type=int, default=DEFAULT_TIMEOUT, help="how long one call to a node is waited for")
+    correct.add_argument("--timeout", type=int, default=DEFAULT_TIMEOUT,
+                         help="how long one call to the vision service is waited for, its queue included")
     correct.set_defaults(func=cmd_correct)
 
     write = commands.add_parser("write", help="write the Markdown beside each document")
