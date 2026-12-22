@@ -680,17 +680,9 @@ mod tests {
   }
 
   #[test]
-  fn an_upload_source_reads_its_documented_name() {
+  fn an_upload_source_reads_both_names_of_its_id_and_writes_the_documented_one() {
     assert_eq!(upload_id_of(&upload_look("uploadId")), 7);
-  }
-
-  #[test]
-  fn an_upload_source_reads_upload_id_as_its_id() {
     assert_eq!(upload_id_of(&upload_look("upload_id")), 7);
-  }
-
-  #[test]
-  fn an_upload_source_is_written_by_its_documented_name() {
     let written = serde_json::to_value(SourceRef::Upload { upload_id: 7 }).unwrap();
     assert_eq!(written, serde_json::json!({"kind": "upload", "uploadId": 7}));
   }

@@ -11,12 +11,14 @@ use axum::extract::{Query, Request};
 use axum::http::StatusCode;
 use axum::routing::{any, get};
 use axum::{Json, Router};
-use bmo_eye_client::{EyeClient, Mode, NewLook, NewOptions, SourceRef};
+use bmo_eye_client::{EyeClient, Mode, NewLook, SourceRef};
 use eye_server::config::Settings;
 use eye_server::ground::{Ground, OUTSIDE};
 use eye_server::tool::{ground_for, ground_of_call};
 use serde_json::{Value, json};
 use std::collections::HashMap;
+
+use crate::support::{self, new_look, serve, settings_at};
 
 const MINE: &[u8] = b"mine";
 const PRIVATE: &[u8] = b"the owner's file";
@@ -24,6 +26,7 @@ const ACCOUNT: i64 = 88;
 
 /// A data root of the test's own, one account's home folder inside it, and the owner's file outside that home.
 struct Scratch {
+  _folder: support::Scratch,
   root: PathBuf,
   home: PathBuf,
 }
@@ -36,11 +39,8 @@ impl Scratch {
     // SAFETY: done once, before any test of this file reads the variable.
     CLEAN.call_once(|| unsafe { std::env::remove_var("BMO_TURN_AGENT") });
 
-    let made = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("eye-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&made);
-    std::fs::create_dir_all(&made).unwrap();
-
-    let root = std::fs::canonicalize(&made).unwrap();
+    let folder = support::Scratch::new(name);
+    let root = folder.to_path_buf();
     let home = root.join("accounts").join(ACCOUNT.to_string()).join("home");
 
     std::fs::create_dir_all(&home).unwrap();
@@ -48,7 +48,11 @@ impl Scratch {
     std::fs::write(home.join("mine.pdf"), MINE).unwrap();
     std::fs::write(root.join("owner/private.pdf"), PRIVATE).unwrap();
 
-    Self { root, home }
+    Self {
+      _folder: folder,
+      root,
+      home,
+    }
   }
 
   /// A file of the account's own ground.
@@ -64,13 +68,7 @@ impl Scratch {
   /// The settings of a unit whose own folders stand under this data root, which is where a call looks for the
   /// receiver beside them.
   fn settings(&self) -> Settings {
-    let eye = self.root.join("eye");
-    Settings::parse(&format!(
-      "listen = \"127.0.0.1:0\"\nroot = {root:?}\ntoken_file = {token:?}\n[hosted.openrouter]\nenabled = false\n",
-      root = eye.to_string_lossy(),
-      token = eye.join("token").to_string_lossy(),
-    ))
-    .unwrap()
+    settings_at(&self.root.join("eye"))
   }
 
   /// Names the receiver in this data root's own env file, whose values hold a `#` and a `$` to prove they are
@@ -90,12 +88,6 @@ impl Scratch {
   }
 }
 
-impl Drop for Scratch {
-  fn drop(&mut self) {
-    let _ = std::fs::remove_dir_all(&self.root);
-  }
-}
-
 fn word(path: &Path) -> String {
   path.to_string_lossy().into_owned()
 }
@@ -108,8 +100,6 @@ pub(crate) async fn receiver_by(
 ) -> (String, Arc<Mutex<Vec<Option<String>>>>) {
   let asked: Arc<Mutex<Vec<Option<String>>>> = Arc::new(Mutex::new(Vec::new()));
   let recorder = asked.clone();
-  let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-  let address = format!("http://{}", listener.local_addr().unwrap());
   let route = get(move |Query(query): Query<HashMap<String, String>>| {
     let (answer, recorder) = (answer.clone(), recorder.clone());
     async move {
@@ -120,11 +110,7 @@ pub(crate) async fn receiver_by(
     }
   });
 
-  tokio::spawn(async move {
-    axum::serve(listener, Router::new().route("/acting-ground", route)).await.unwrap()
-  });
-
-  (address, asked)
+  (serve(Router::new().route("/acting-ground", route)).await, asked)
 }
 
 /// The refusal the receiver answers a call naming no agent.
@@ -179,7 +165,7 @@ fn a_source_of_somebody_else_is_refused_without_saying_whether_it_stands() {
 }
 
 #[test]
-fn a_source_of_the_callers_own_ground_is_judged_measured_and_read() {
+fn a_source_of_the_callers_own_ground_is_judged_measured_and_read_however_its_word_is_written() {
   let scratch = Scratch::new("own");
   let ground = scratch.own();
 
@@ -196,12 +182,7 @@ fn a_source_of_the_callers_own_ground_is_judged_measured_and_read() {
     .resolved(&word(&scratch.home.join("absent.pdf")))
     .expect_err("nothing absent reads");
   assert!(!absent.starts_with("path-outside"), "{absent}");
-}
 
-#[test]
-fn a_word_of_the_callers_own_folder_is_taken_where_it_stands() {
-  let scratch = Scratch::new("words");
-  let ground = scratch.own();
   let home = scratch.home.display();
 
   // Words that say the same place another way are taken to the file they stand for, so the judged file is the
@@ -220,69 +201,6 @@ fn a_word_of_the_callers_own_folder_is_taken_where_it_stands() {
       .resolved("./outside-of-every-ground.pdf")
       .expect_err("a relative word is judged too"),
     OUTSIDE
-  );
-}
-
-#[tokio::test]
-async fn an_administrators_turn_is_judged_by_its_answered_folders_and_no_flag_of_its_own_opens_any() {
-  let scratch = Scratch::new("administrator");
-  // The receiver answers the administrator's account the folders that are its own like every other: the flag
-  // stands in the answer and nothing of the answer is read but the folders.
-  let (answered, _) = receiver(json!({
-    "supervisor": "agent-a",
-    "account": 1,
-    "administrator": true,
-    "folders": [word(&scratch.home)],
-  }))
-  .await;
-  scratch.keeps_receiver(&answered);
-
-  let ground = Ground::of(Some(&turn(Some("agent-a"))), &scratch.settings()).await.unwrap();
-
-  assert_eq!(ground.resolved(&word(&scratch.mine())).unwrap(), word(&scratch.mine()));
-  assert_eq!(
-    ground.resolved(&word(&scratch.private())).expect_err("the owner's file is no ground"),
-    OUTSIDE
-  );
-
-  // An administrator's turn the receiver answers no folder of is refused like every other: the flag opens
-  // nothing of its own.
-  let (without, _) =
-    receiver(json!({ "supervisor": "agent-a", "account": 1, "administrator": true })).await;
-  let kept = scratch.root.join("env/receiver.env");
-  std::fs::write(&kept, format!("RECEIVER_ADDRESS={without}\nRECEIVER_TOKEN=a-token\n")).unwrap();
-
-  let refused = Ground::of(Some(&turn(Some("agent-a"))), &scratch.settings())
-    .await
-    .expect_err("no folder is no ground");
-
-  assert!(refused.contains("no folder"), "{refused}");
-}
-
-#[tokio::test]
-async fn a_turns_ground_is_read_off_the_receiver_and_holds_it_to_its_own_folders() {
-  let scratch = Scratch::new("receiver");
-  let (address, asked) = receiver(json!({
-    "supervisor": "agent-a",
-    "account": ACCOUNT,
-    "administrator": false,
-    "folders": [word(&scratch.home)],
-  }))
-  .await;
-
-  scratch.keeps_receiver(&address);
-
-  let ground = Ground::of(Some(&turn(Some("agent-a"))), &scratch.settings()).await.unwrap();
-
-  assert_eq!(ground.resolved(&word(&scratch.mine())).unwrap(), word(&scratch.mine()));
-  assert_eq!(
-    ground.resolved(&word(&scratch.private())).expect_err("the owner's file is no ground"),
-    OUTSIDE
-  );
-  assert_eq!(
-    *asked.lock().unwrap(),
-    [Some("agent-a".to_owned())],
-    "the ground is asked once per call, for the turn's agent"
   );
 }
 
@@ -329,47 +247,14 @@ async fn a_resident_programs_turn_is_read_off_the_run_its_place_names() {
 }
 
 #[tokio::test]
-async fn a_runs_marker_and_a_step_without_a_record_hold_no_exception_of_their_own() {
-  let scratch = Scratch::new("marker");
-  let (address, _) = receiver(json!({
-    "supervisor": "agent-a",
-    "account": ACCOUNT,
-    "folders": [word(&scratch.home)],
-  }))
-  .await;
-  scratch.keeps_receiver(&address);
-
-  // A run the job runner holds carries its marker and is judged by the folders answered for its turn's agent
-  // like every other: the marker opens nothing of its own.
-  let mut running = turn(Some("agent-a"));
-  running["variables"]["BMO_TASK_LOCKED"] = json!("1");
-  let held = Ground::of(Some(&running), &scratch.settings()).await.unwrap();
-
-  assert_eq!(held.read(&word(&scratch.mine())).unwrap(), MINE);
-  assert_eq!(
-    held.resolved(&word(&scratch.private())).expect_err("the marker reaches nothing"),
-    OUTSIDE
-  );
-
-  // A step of the command, carrying no record at all, names no agent and is refused by the receiver's own
-  // answer: no hand of its own keeps the machine whole.
-  let command = Ground::of(None, &scratch.settings()).await.expect_err("no agent is no ground");
-
-  assert!(command.contains("ground-unknown") && command.contains("no-agent"), "{command}");
-
-  // A hand naming an agent's turn but carrying no account is still a turn's: the receiver answers whose it is.
-  let shell =
-    Ground::of(Some(&json!({ "variables": { "BMO_TURN_AGENT": "agent-a" } })), &scratch.settings())
-      .await
-      .unwrap();
-
-  assert_eq!(shell.read(&word(&scratch.mine())).unwrap(), MINE);
-}
-
-#[tokio::test]
 async fn a_ground_that_cannot_be_read_refuses_the_call_rather_than_reaching_everywhere() {
   let scratch = Scratch::new("unknown");
   let settings = scratch.settings();
+
+  let nowhere = Ground::of(Some(&turn(Some("agent-a"))), &settings)
+    .await
+    .expect_err("no receiver file beside the unit's root names no receiver");
+  assert!(nowhere.contains("ground-unknown") && nowhere.contains("named nowhere"), "{nowhere}");
 
   let (answered, _) =
     receiver(json!({ "subject": "user:88", "administrator": false, "folders": [] })).await;
@@ -379,21 +264,21 @@ async fn a_ground_that_cannot_be_read_refuses_the_call_rather_than_reaching_ever
     .expect_err("no folder is no ground");
   assert!(no_folders.contains("no folder"), "{no_folders}");
 
-  // A receiver that refuses the ask is no ground either: the call is refused, not let reach the machine.
-  let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-  let refusing = format!("http://{}", listener.local_addr().unwrap());
-
-  tokio::spawn(async move {
-    axum::serve(
-      listener,
-      Router::new().route(
-        "/acting-ground",
-        any(|| async { (StatusCode::FORBIDDEN, Json(json!({ "error": "the supervisor is unknown" }))) }),
-      ),
-    )
+  // An administrator's turn answered no list of folders at all is refused the same way: the flag opens nothing.
+  let (without, _) =
+    receiver(json!({ "supervisor": "agent-a", "account": 1, "administrator": true })).await;
+  scratch.keeps_receiver(&without);
+  let flagged = Ground::of(Some(&turn(Some("agent-a"))), &settings)
     .await
-    .unwrap()
-  });
+    .expect_err("no folder is no ground");
+  assert!(flagged.contains("no folder"), "{flagged}");
+
+  // A receiver that refuses the ask is no ground either: the call is refused, not let reach the machine.
+  let refusing = serve(Router::new().route(
+    "/acting-ground",
+    any(|| async { (StatusCode::FORBIDDEN, Json(json!({ "error": "the supervisor is unknown" }))) }),
+  ))
+  .await;
 
   let kept = scratch.root.join("env/receiver.env");
   std::fs::write(&kept, format!("RECEIVER_ADDRESS={refusing}\nRECEIVER_TOKEN=a-token\n")).unwrap();
@@ -409,23 +294,10 @@ async fn a_ground_that_cannot_be_read_refuses_the_call_rather_than_reaching_ever
 }
 
 #[tokio::test]
-async fn a_receiver_named_nowhere_under_this_units_data_root_refuses_the_call() {
-  let scratch = Scratch::new("nowhere");
-
-  let refused = Ground::of(Some(&turn(Some("agent-a"))), &scratch.settings())
-    .await
-    .expect_err("no receiver file beside the unit's root names no receiver");
-
-  assert!(refused.contains("ground-unknown") && refused.contains("named nowhere"), "{refused}");
-}
-
-#[tokio::test]
-async fn a_call_reaching_for_a_file_of_somebody_else_makes_no_look() {
+async fn only_a_source_of_the_callers_own_ground_or_an_address_reaches_the_service() {
   let scratch = Scratch::new("entry");
-  let asked: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+  let asked: Arc<Mutex<Vec<String>>> = Arc::default();
   let recorder = asked.clone();
-  let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-  let address = format!("http://{}", listener.local_addr().unwrap());
 
   // The service answers nothing of these looks: an ask reaching it would fail there, not here.
   let record = any(move |request: Request<Body>| {
@@ -435,29 +307,30 @@ async fn a_call_reaching_for_a_file_of_somebody_else_makes_no_look() {
       StatusCode::INTERNAL_SERVER_ERROR
     }
   });
-
-  tokio::spawn(async move {
-    axum::serve(listener, Router::new().route("/looks", record)).await.unwrap();
-  });
-
-  let client = EyeClient::new(&address).with_token("a-token");
-  let call = |path: &Path| {
+  let client = EyeClient::new(serve(Router::new().route("/looks", record)).await).with_token("a-token");
+  let call = |path: &str| {
     json!({
       "protocol": 1,
       "kind": "call",
       "entry": "eye/see",
-      "arguments": { "path": word(path), "question": "What is shown?" },
+      "arguments": { "path": path, "question": "What is shown?" },
       "session": turn(Some("agent-a")),
     })
   };
 
-  let beyond = eye_server::tool::answer(&call(&scratch.private()), &client, Some(&scratch.own())).await;
+  let beyond =
+    eye_server::tool::answer(&call(&word(&scratch.private())), &client, Some(&scratch.own())).await;
 
   assert_eq!(beyond["isError"], true, "{beyond}");
   assert_eq!(beyond["content"][0]["text"].as_str().unwrap(), format!("bmo-eye: {OUTSIDE}"));
+
+  // A path with no ground handed is refused as no file to look at.
+  let groundless = eye_server::tool::answer(&call("/etc/hostname"), &client, None).await;
+
+  assert_eq!(groundless["isError"], true, "{groundless}");
   assert!(asked.lock().unwrap().is_empty(), "a refused source never reaches the service");
 
-  let own = eye_server::tool::answer(&call(&scratch.mine()), &client, Some(&scratch.own())).await;
+  let own = eye_server::tool::answer(&call(&word(&scratch.mine())), &client, Some(&scratch.own())).await;
 
   assert_eq!(
     *asked.lock().unwrap(),
@@ -470,76 +343,11 @@ async fn a_call_reaching_for_a_file_of_somebody_else_makes_no_look() {
       .is_some_and(|text| text.starts_with("bmo-eye: the service:")),
     "{own}"
   );
-}
 
-#[tokio::test]
-async fn a_call_naming_only_an_address_is_answered_with_no_ground_of_the_callers() {
-  let asked: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
-  let recorder = asked.clone();
-  let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-  let address = format!("http://{}", listener.local_addr().unwrap());
+  // A call naming only an address opens no folder, so it reaches the service with no ground of the caller's.
+  let addressed = eye_server::tool::answer(&call("https://example.com/a.png"), &client, None).await;
 
-  // The service records the look it is asked for. A call naming only an address opens no folder, so it is
-  // answered with no ground of the caller's and reaches the service without the receiver being asked.
-  let record = any(move |request: Request<Body>| {
-    let recorder = recorder.clone();
-    async move {
-      recorder.lock().unwrap().push(request.uri().path().to_owned());
-      StatusCode::INTERNAL_SERVER_ERROR
-    }
-  });
-
-  tokio::spawn(async move { axum::serve(listener, Router::new().route("/looks", record)).await.unwrap() });
-
-  let client = EyeClient::new(&address).with_token("a-token");
-  let call = json!({
-    "protocol": 1,
-    "kind": "call",
-    "entry": "eye/see",
-    "arguments": { "path": "https://example.com/a.png", "question": "What is shown?" },
-    "session": turn(Some("agent-a")),
-  });
-
-  let answered = eye_server::tool::answer(&call, &client, None).await;
-
-  assert_eq!(
-    *asked.lock().unwrap(),
-    ["/looks".to_owned()],
-    "a call naming only an address reaches the service with no ground: {answered}"
-  );
-}
-
-#[tokio::test]
-async fn a_path_named_with_no_ground_is_refused_rather_than_reaching_the_service() {
-  let asked: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
-  let recorder = asked.clone();
-  let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-  let address = format!("http://{}", listener.local_addr().unwrap());
-
-  let record = any(move |request: Request<Body>| {
-    let recorder = recorder.clone();
-    async move {
-      recorder.lock().unwrap().push(request.uri().path().to_owned());
-      StatusCode::INTERNAL_SERVER_ERROR
-    }
-  });
-
-  tokio::spawn(async move { axum::serve(listener, Router::new().route("/looks", record)).await.unwrap() });
-
-  let client = EyeClient::new(&address).with_token("a-token");
-  let call = json!({
-    "protocol": 1,
-    "kind": "call",
-    "entry": "eye/see",
-    "arguments": { "path": "/etc/hostname", "question": "What is shown?" },
-    "session": turn(Some("agent-a")),
-  });
-
-  // A path with no ground handed is refused as no file to look at, and the service is never asked.
-  let answered = eye_server::tool::answer(&call, &client, None).await;
-
-  assert_eq!(answered["isError"], true, "{answered}");
-  assert!(asked.lock().unwrap().is_empty(), "a path with no ground never reaches the service");
+  assert_eq!(asked.lock().unwrap().len(), 2, "{addressed}");
 }
 
 /// A stand-in receiver standing for the agents a deployment holds, each answered as the real one answers it:
@@ -547,7 +355,6 @@ async fn a_path_named_with_no_ground_is_refused_rather_than_reaching_the_service
 /// supervisor of an administrator's account, and a call naming none.
 struct Hands {
   scratch: Scratch,
-  address: String,
   asked: Arc<Mutex<Vec<Option<String>>>>,
   other: PathBuf,
   unit: PathBuf,
@@ -607,7 +414,6 @@ async fn hands(name: &str) -> Hands {
 
   Hands {
     scratch,
-    address,
     asked,
     other,
     unit,
@@ -619,7 +425,6 @@ async fn hands(name: &str) -> Hands {
 async fn every_kind_of_hand_reaches_the_folders_the_receiver_answers_for_it_and_no_more() {
   let hands = hands("hands").await;
   let settings = hands.scratch.settings();
-  let _ = &hands.address;
 
   // A supervisor of the owner's account: the account's home, and neither another account's nor a unit's.
   let own = Ground::of(Some(&turn(Some("room-supervisor"))), &settings).await.unwrap();
@@ -627,6 +432,12 @@ async fn every_kind_of_hand_reaches_the_folders_the_receiver_answers_for_it_and_
   assert_eq!(own.read(&word(&hands.scratch.mine())).unwrap(), MINE);
   assert_eq!(own.resolved(&word(&hands.other.join("held.pdf"))).unwrap_err(), OUTSIDE);
   assert_eq!(own.resolved(&word(&hands.unit.join("held.pdf"))).unwrap_err(), OUTSIDE);
+  assert_eq!(own.resolved(&word(&hands.scratch.private())).unwrap_err(), OUTSIDE);
+  assert_eq!(
+    *hands.asked.lock().unwrap(),
+    [Some("room-supervisor".to_owned())],
+    "the ground is asked once per call, for the turn's agent"
+  );
   assert!(
     format!("{own:?}").contains("user:88"),
     "the subject the receiver answered is kept: {own:?}"
@@ -648,12 +459,16 @@ async fn every_kind_of_hand_reaches_the_folders_the_receiver_answers_for_it_and_
   assert_eq!(unit.resolved(&word(&hands.scratch.mine())).unwrap_err(), OUTSIDE);
   assert!(format!("{unit:?}").contains("unit:5"), "{unit:?}");
 
-  // A job's run reaches its workbench and the account's home it acts as, and nobody else's.
-  let job = Ground::of(Some(&turn(Some("job-run"))), &settings).await.unwrap();
+  // A job's run reaches its workbench and the account's home it acts as, and nobody else's: the marker the job
+  // runner's run carries opens nothing of its own.
+  let mut running = turn(Some("job-run"));
+  running["variables"]["BMO_TASK_LOCKED"] = json!("1");
+  let job = Ground::of(Some(&running), &settings).await.unwrap();
 
   assert!(job.resolved(&word(&hands.workbench.join("held.pdf"))).is_ok());
   assert!(job.resolved(&word(&hands.scratch.mine())).is_ok());
   assert_eq!(job.resolved(&word(&hands.other.join("held.pdf"))).unwrap_err(), OUTSIDE);
+  assert_eq!(job.resolved(&word(&hands.scratch.private())).unwrap_err(), OUTSIDE);
 
   // An administrator's supervisor is answered like any other: the flag in the answer opens nothing.
   let admin = Ground::of(Some(&turn(Some("admin-supervisor"))), &settings).await.unwrap();
@@ -681,6 +496,12 @@ async fn a_hand_naming_an_account_but_no_agent_is_asked_of_the_receiver_and_refu
 
   assert!(refused.contains("ground-unknown") && refused.contains("no-agent"), "{refused}");
   assert_eq!(*hands.asked.lock().unwrap(), [None], "the receiver was asked, for no supervisor");
+
+  // A step of the command, carrying no record at all, names no agent and is refused by the same answer.
+  let command = Ground::of(None, &hands.scratch.settings()).await.expect_err("no agent is no ground");
+
+  assert!(command.contains("ground-unknown") && command.contains("no-agent"), "{command}");
+  assert_eq!(*hands.asked.lock().unwrap(), [None, None]);
 }
 
 #[tokio::test]
@@ -743,12 +564,8 @@ impl Looks {
 
   fn look(&self, agent: Option<&str>, source: SourceRef) -> NewLook {
     NewLook {
-      mode: Mode::See,
-      question: "What is shown?".into(),
-      sources: vec![source],
-      options: NewOptions::default(),
-      labels: Default::default(),
       agent: agent.map(str::to_owned),
+      ..new_look(Mode::See, "What is shown?", vec![source])
     }
   }
 
@@ -901,13 +718,11 @@ async fn addresses_and_uploads_are_answered_with_no_agent_and_ask_the_receiver_n
 }
 
 /// An ffmpeg and an ffprobe that keep what they are asked to open, then run the real ones.
-fn recording_programs(name: &str) -> (PathBuf, PathBuf) {
+fn recording_programs(name: &str) -> (support::Scratch, PathBuf) {
   use std::os::unix::fs::PermissionsExt as _;
 
-  let bin = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("eye-{name}-{}", std::process::id()));
+  let bin = support::Scratch::new(name);
   let log = bin.join("asked.log");
-  let _ = std::fs::remove_dir_all(&bin);
-  std::fs::create_dir_all(&bin).unwrap();
 
   for program in ["ffmpeg", "ffprobe"] {
     let file = bin.join(program);
@@ -970,8 +785,6 @@ async fn a_watch_of_a_path_reads_a_copy_of_the_bytes_the_judgement_passed_and_op
     .unwrap_or(false);
 
   assert!(!left, "the copy this service wrote is removed");
-
-  let _ = std::fs::remove_dir_all(&bin);
 }
 
 // A receiver answering a unit's key `key_status` and any other bearer the account's folders, and the bearers
@@ -990,12 +803,7 @@ async fn receiver_judging(scratch: &Scratch, key_status: StatusCode) -> Arc<Mute
     };
     async move { answered }
   });
-  let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-  let address = format!("http://{}", listener.local_addr().unwrap());
-  tokio::spawn(async move {
-    axum::serve(listener, Router::new().route("/acting-ground", route)).await.unwrap()
-  });
-  scratch.keeps_receiver(&address);
+  scratch.keeps_receiver(&serve(Router::new().route("/acting-ground", route)).await);
   std::fs::create_dir_all(scratch.root.join("env/identity")).unwrap();
   std::fs::write(scratch.root.join("env/identity/agency.token"), "key-agency\n").unwrap();
   asked

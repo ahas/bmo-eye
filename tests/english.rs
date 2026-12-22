@@ -10,6 +10,8 @@ use axum::{Json, Router};
 use eye_server::config::Gate;
 use eye_server::english::question;
 
+use crate::support::{Scratch, korean, serve};
+
 /// The bearer of each call a stand-in was sent, none for a call with none.
 type Bearers = Arc<Mutex<Vec<Option<String>>>>;
 
@@ -30,24 +32,14 @@ async fn gate(key_status: StatusCode) -> (String, Bearers) {
       }
     }),
   );
-  let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-  let address = format!("http://{}", listener.local_addr().unwrap());
-  tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
-  (address, asked)
-}
-
-// A question in Hangul, its syllables counted out rather than written into the test.
-fn korean() -> String {
-  (0..4).map(|at| char::from_u32(0xac00 + at * 29).unwrap()).collect()
+  (serve(router).await, asked)
 }
 
 // What the gate was sent for one question asked under `key`, with a token file or with none, and what the
 // model is then asked.
 async fn asked(key_status: StatusCode, token: bool) -> (Vec<Option<String>>, String) {
-  static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-  let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-  let file = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
-    .join(format!("eye-gate-token-{}-{n}", std::process::id()));
+  let dir = Scratch::new("gate-token");
+  let file = dir.join("gate.token");
   if token {
     std::fs::write(&file, "gate-token\n").unwrap();
   }
@@ -56,8 +48,7 @@ async fn asked(key_status: StatusCode, token: bool) -> (Vec<Option<String>>, Str
     address: Some(address),
     token_file: file.to_string_lossy().into_owned(),
   };
-  let said = question(&gate, Some("key-eye"), &korean(), 1).await;
-  let _ = std::fs::remove_file(file);
+  let said = question(&gate, Some("key-eye"), &korean(4), 1).await;
   let bearers = bearers.lock().unwrap().clone();
   (bearers, said)
 }
@@ -79,7 +70,7 @@ async fn the_gate_is_asked_under_the_key_and_once_more_under_its_token_only_wher
 
   let (tried, said) = asked(StatusCode::INTERNAL_SERVER_ERROR, true).await;
   assert_eq!(tried, [bearer("key-eye")]);
-  assert_eq!(said, format!("{}\n\nAnswer in Korean.", korean()), "the question goes as written");
+  assert_eq!(said, format!("{}\n\nAnswer in Korean.", korean(4)), "the question goes as written");
 
   let (tried, _) = asked(StatusCode::FORBIDDEN, false).await;
   assert_eq!(tried, [bearer("key-eye"), None], "with no token the second ask carries no credential");

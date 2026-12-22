@@ -9,4 +9,5 @@ mod media;
 mod openapi;
 mod road;
 mod settings;
+mod support;
 mod token;
