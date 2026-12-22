@@ -9,8 +9,7 @@ the code writes; a change to a route or a body writes it again with
 The version is the set's, read off the git tag when a build is made and handed to the build as
 `BMO_VERSION`; the health answer and `--version` name it, as bmo-chat's `docs/conventions.md` 「Versions」
 states. The Cargo manifests' version and the OpenAPI document's are a placeholder that never moves. The server is built and deployed: it answers these routes on
-the operations machine at `127.0.0.1:7435`, and what of the plan is still to build stands in `docs/plan.md`,
-「What is still to build」.
+the operations machine at `127.0.0.1:7435`.
 
 The server runs on the operations machine and holds no model and no card (`docs/engines.md`). It calls the
 vision service its settings name and the hosted backends itself, and reads a video's speech on the
@@ -204,8 +203,8 @@ wrote; a page's own `truncated` says the same of that page.
 
 ## Uploads
 
-A caller that holds the bytes sends them here first and names the upload in its look. The server keeps an
-upload for as long as a look names it, and removes it a day after its last look ended.
+A caller that holds the bytes sends them here first and names the upload in its look. An upload stays until
+a caller deletes it.
 
 | Route | Takes | Answers |
 |---|---|---|
@@ -263,14 +262,13 @@ order. The look's `chain` is every backend that stood before the answer, in the 
 
 | Field | Holds |
 |---|---|
-| `backend` | `vision`, `openrouter`, `gemini` or `caller` |
+| `backend` | `vision`, `openrouter` or `caller` |
 | `model` | The model that backend would use, or null |
 | `state` | `answered`, `failed`, `skipped` or `handed-off` |
 | `reason` | Why it failed or was skipped, or why an answer was cut at its cap, in English, or null |
 | `ms` | How long that backend was tried |
 
-- **`skipped`** is a backend the look's sources or options cannot reach — an image in a chain step that
-  takes video, a hosted backend with no key configured, a caller that did not ask for the hand-off or
+- **`skipped`** is a backend the look's sources or options cannot reach — a hosted backend with no key configured, a caller that did not ask for the hand-off or
   takes no such input. Its `reason` names the rule.
 - **`failed`** is a backend that was tried and did not answer: the backend refused or dropped the
   connection or answered an error, the model refused the input, the hosted call failed, the answer had no
@@ -331,8 +329,7 @@ change: `look.created`, `look.running`, `look.done`, `look.failed`, `look.stoppe
   and nothing is answered `gone`.
 
 **The API streams no answer tokens.** A look's answer is whole when its state is `done`; a caller that
-wants the text before then has none to read, and the tool host shows the caller which backend is being
-asked from the events. A backend that streams its own tokens is read to the end by the server before the
+wants the text before then has none to read. A backend that streams its own tokens is read to the end by the server before the
 answer is written.
 
 ## Speech
@@ -340,7 +337,7 @@ answer is written.
 `watch` reads the video's speech apart from its frames, so the answer rests on what was said as well as
 on what was shown. `speech.text` is the transcript and `speech.language` its language; `speech.model`
 names what read it. A video with no audio, or with `speech: false`, answers `speech` null. The transcript
-is the backend's own when the backend hears audio (Gemini), and the speech node's CPU model otherwise
+is the speech node's CPU model's
 (faster-whisper `large-v3` int8, `docs/engines.md`).
 
 ## Limits
@@ -349,7 +346,7 @@ is the backend's own when the backend hears audio (Gemini), and the speech node'
 |---|---|
 | An upload | 20 MiB, or 2 GiB where its media type is a video |
 | Sources in one look | 16 for `see` and `read`, 1 for `watch` |
-| A link downloaded with `yt-dlp` | 2 hours, 1080p at most |
+| A link downloaded with `yt-dlp` | 720p at most |
 | `waitMs` | 600,000 |
 | Frames in one `watch` look | 12 where none is asked, 1024 at most |
 | One look's pictures | 16 |

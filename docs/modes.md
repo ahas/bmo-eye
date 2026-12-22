@@ -16,7 +16,7 @@ settings name and the hosted backends, and the vision unit itself holds no weigh
 ## The rule every mode follows
 
 - **The chain is the vision service where the settings name one, then OpenRouter where
-  `hosted.openrouter.enabled` is on, then, for `watch` alone, Gemini where `hosted.gemini.enabled` is on, then
+  `hosted.openrouter.enabled` is on, then
   the caller.** It is asked in order, and the first backend that answers answers the look. A rung that cannot be
   reached, that answers no 2xx, or that fails, is recorded and the next is asked. The look's `chain` is the whole
   attempt (`docs/api.md`, 「The chain report」).
@@ -130,8 +130,8 @@ goes to the speech node's CPU and comes back as a transcript; the answer is writ
 reports the rate that was used. A frame is a JPEG at its own size, at most 1280 pixels on its long edge.
 
 **The frame budget bounds the look.** Each frame is a picture the backend reads, so a minute of video is
-answered from a dozen frames, not sixty: the default `maxFrames` is 12. `frames.count`, `frames.fps` and
-`frames.tokensPerFrame` say what was actually sent.
+answered from a dozen frames, not sixty: the default `maxFrames` is 12. `frames.count` and `frames.fps` say
+what was actually sent; `frames.tokensPerFrame` is null.
 
 **Speech.** The audio track is extracted and read on the speech node's CPU by faster-whisper `large-v3` int8, in the
 video's language, with timestamps; `speech.text` is the transcript and `speech.model` names the model. A
@@ -145,11 +145,8 @@ said as well as on what was shown; the transcript itself stands in the video's l
 |---|---|---|
 | 1 | `vision`, the service the settings name | the answer, from the frames and the transcript |
 | 2 | `openrouter` | the answer, from the frames and the transcript, from the model the settings name |
-| 3 | `gemini` | the video natively, where a key is configured and the source is a link or an upload |
-| 4 | `caller` | hands the source over, for a video a caller's own model takes |
+| 3 | `caller` | hands the source over, for a video a caller's own model takes |
 
-- **The `gemini` rung is skipped with no key,** and skipped for a path on the service's own machine, which a
-  hosted API cannot reach.
 - **The `caller` rung is skipped for any video over 30 seconds** or any source the caller's transport cannot
   carry.
 
@@ -161,5 +158,4 @@ said as well as on what was shown; the transcript itself stands in the video's l
   frame, which is the honest way to ask about that moment.
 
 An agent looks at an image or a video through bmo-eye first unless its instruction says otherwise; what it
-does with the answer is its own. The rule that places the tool and tells the agents so is the part of
-`docs/plan.md` that still stands open.
+does with the answer is its own.

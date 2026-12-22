@@ -70,7 +70,6 @@ reads the transcript back.
 | the vision service | the address the settings' `[vision]` section names, none by default, its model and the bearer key in the same section |
 | the speech node | the hub agent `speech.agent` names, through the jake hub's control API |
 | OpenRouter | `https://openrouter.ai/api/v1`, the settings' `hosted.openrouter.address`; the key in `~/.local/share/bmo/data/env/openrouter.key`; the model the settings' `hosted.openrouter.model` names, none by default, and with the rung on and no model named the service does not start |
-| Gemini | configured by no key on this machine; a key named needs `hosted.gemini.model` beside it, or the service does not start |
 | the gate | the settings' `gate.address`, none by default, and its token in the file `gate.token_file` names, `~/.local/share/bmo/data/env/gate.token` by default |
 
 The service needs no GPU, no VRAM and no card turn. A look is answered by the first backend of its chain that
@@ -85,7 +84,7 @@ served from any line on the machine.
 **The deployment** is the repository's own (`testbed.toml`, `[deploy]`): the release at
 `~/.local/share/bmo-eye/deploy`, the settings linked from the data root, the unit restarted, the health
 waited on, and then the repository's tool placed with the tool host
-(`bmo pocket put .tool --placed --service bmo-eye`, `docs/plan.md` 「The tool」).
+(`bmo pocket put . --service bmo-eye --allow room.tools`, `docs/plan.md`, 「The tool」).
 
 ## The gate
 
@@ -114,11 +113,3 @@ card.
 
 The card master holds no placement for it, the repository has no declaration file, and the card rules do
 not name `eye`.
-
-## What this set does not do
-
-- **Precise OCR of a hard page.** A folded, handwritten or low-resolution page is read worse than a clean
-  scan, and how much worse is the model the vision service serves.
-- **A long video at a high frame rate.** `maxFrames` bounds the frames one look sends, so a minute of video
-  is answered from a handful of frames, not sixty.
-- **Speech through the vision service.** It reads pictures and text only; the speech is the speech node's CPU.

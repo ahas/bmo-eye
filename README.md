@@ -19,7 +19,7 @@ A video's speech is read on a workbench node's CPU; the vision unit takes no car
 Every agent on the platform looks at an image or a video through bmo-eye first unless told otherwise.
 
 `docs/` holds the canonical statements: the API, the modes and their chains, the engines it looks through,
-the plan, and the design for a drawing request's reference pipeline. Archive documents and reports for the
+and the plan. Archive documents and reports for the
 owner are written in Korean; `docs/` stays in English.
 
 ## Models
@@ -39,8 +39,8 @@ Each model keeps its own licence; the code here is MIT.
 | Folder | Holds |
 |---|---|
 | `crates/` | The Rust workspace: `client` (the types and the HTTP client) and `server` (the routes, the store, the chain, the `bmo-eye` binary and the module that writes the OpenAPI document, printed by its `openapi` example) |
-| `docs/` | The index of the documents, the API and the OpenAPI document it generates, the modes and their chains, the engines, the plan, the drawing-reference design, and the three tool entries `eye/see`, `eye/read` and `eye/watch` |
-| `scripts/` | The measurement harness stage 1's numbers were taken with |
+| `docs/` | The index of the documents, the API and the OpenAPI document it generates, the modes and their chains, the engines, the plan, the folder-reading route, and the three tool entries `eye/see`, `eye/read` and `eye/watch` |
+| `scripts/` | The route that reads a folder of documents into Markdown, with its term and wording files, and the speech reader the speech node runs |
 | `src/` | The repository's own package, which holds no code, only the tests that span the crates |
 | `tests/` | The tests that walk the routes against a stand-in vision service, read the media a look is made of and hold the kept OpenAPI document to what the code writes |
 | `deploy/` | The user unit the deployment restarts and watches |

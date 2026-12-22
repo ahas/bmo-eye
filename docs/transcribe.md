@@ -2,9 +2,8 @@
 
 `scripts/transcribe.py` is the route that reads a folder of documents and leaves a Markdown file beside
 each one. It is an operating task, not a mode: the unit's `read` answers one page at a time for an agent
-over the API, while this walks a folder, works through many documents at once and writes files. Like
-`scripts/measure.py` and `scripts/ocr.py`, it calls what it needs directly rather than going through the
-server, so it needs no unit token and no card.
+over the API, while this walks a folder, works through many documents at once and writes files. It calls
+what it needs directly rather than going through the server, so it needs no unit token and no card.
 
 Its commands run in this order, and `run` chains them: `fetch` carries the folder off the owner's PC,
 `scan` classifies each document, `read` reads its pages, `correct` mends misread terms, `write` leaves the
@@ -237,36 +236,3 @@ and read with `journalctl --user -u eye-transcribe` and the run folder's `read-s
 without loss. The script runs on the system's `python3`, as its first line says. The unit needs the vision
 service of the settings, Pillow and numpy in that Python, `soffice` with the H2Orestart filter and poppler
 (`install.toml`).
-
-## Measured
-
-Nodes n3 to n6, engine Strata strata-q4-lite-serve-0, model file `Qwen4-35B-A3B-Compact-abliterated-mlfix.strata`
-(model `qwen4-35b-a3b-compact`), commit d1e1f51, December 11, 2026. The pages are the 199 of the 17
-`part1-tp` documents, read before as whole pages.
-
-- Two overlapping parts per page against the stored whole-page reading, on 71 pages read both ways: 58,174
-  characters against 51,921, 186 marks against 153, and the same share of words found in no listed term and
-  in few other documents (6.1 percent), so the extra text is not noisier. The engine time per page doubled
-  (4,028 seconds against 2,103, two calls per page), and 73 pages took 26 minutes of wall time with three
-  workers, about 170 pages an hour on a pool shared with other work. That run was stopped by the host for
-  lack of memory, not by the route.
-- Asking again only the pages that had no reading, by the ladder of ways, with two workers, on copies of four
-  earlier runs: `part1-tp` went from 10 unread pages to 1, and the pages the ladder walked this time were read
-  after `parts2` and `whole` looped, three by `strips4` and two (in the other copies) by a whole page cut at its room and
-  kept as `truncated`; the other copies ended with 3 unread pages (one of `verify-p1-fail`, two of
-  `part1-check`) that `parts2`, `whole` at two turns and `strips4` all looped on, each listing its four ways.
-  No hosted way was allowed. The 189 pages read before were left unchanged, character for character.
-- Planted wrong words (a page of a scaffold plan) on the nodes: 비해 to 비계 and 위범성 to 위험성 were mended
-  with the mark, "작년에 비해" was left, and 경품 was not mended to 갱폼 because the node proposed 중량물,
-  which the two-syllable rule refuses.
-
-A whole run over a stand-in of the owner's PC (31 documents, 301 pages, jake hub stood in by a local server that runs
-the same PowerShell commands) on commit 190071c, nodes n3 to n6, Strata strata-q4-lite-serve-0, model file
-`Qwen4-35B-A3B-Compact-abliterated-mlfix.strata`, two documents at a time: every document got its Markdown
-beside it (31 of 31, 6 of them naming unread pages), the first start was killed after 36 pages;
-the start after the kill asked 223 pages and none of the 36 (259 lines in the log, no page twice). The second
-start took 2.7 hours for 223 pages with 601 engine calls, 28 pages read twice, 17 by another way, 6 unread,
-381 corrections applied and 422 refused. The hosted way was asked on the unread pages and answered HTTP 402 (the
-account could afford 934 tokens of the 4,096 asked), which the Markdown of those pages names. A correction
-that replaces a listed term, whole or by its changed syllables, with anything else (설치 for 해체, 인상 for 해체) is refused,
-whatever the length of the change.
