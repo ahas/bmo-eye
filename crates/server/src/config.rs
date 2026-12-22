@@ -214,11 +214,12 @@ pub fn expand(path: &str) -> PathBuf {
 }
 
 impl Settings {
-  /// The settings file the environment names in `BMO_EYE_SETTINGS`, else the service's own under the data root
-  /// `BMO_DATA_DIR` names. A file that does not stand, a data root named nowhere, a missing `listen`, `root` or
+  /// The settings file `named`, else the one the environment names in `BMO_EYE_SETTINGS`, else the service's own
+  /// under the data root `BMO_DATA_DIR` names. A file that does not stand, a data root named nowhere, a missing `listen`, `root` or
   /// `token_file`, and a backend switched on with no model each stop the load, naming what is missing.
-  pub fn load() -> Result<Settings, String> {
-    Settings::read(&Settings::path(std::env::var_os("BMO_EYE_SETTINGS"), std::env::var_os("BMO_DATA_DIR"))?)
+  pub fn load(named: Option<PathBuf>) -> Result<Settings, String> {
+    let named = named.map(OsString::from).or_else(|| std::env::var_os("BMO_EYE_SETTINGS"));
+    Settings::read(&Settings::path(named, std::env::var_os("BMO_DATA_DIR"))?)
   }
 
   /// Where the settings file stands, from the values of `BMO_EYE_SETTINGS` and `BMO_DATA_DIR`.

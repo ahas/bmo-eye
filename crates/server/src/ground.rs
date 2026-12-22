@@ -253,11 +253,7 @@ fn norm(path: &Path) -> PathBuf {
 /// root does, which the receiver writes as it is deployed. The data root is the folder this unit's own root
 /// stands in, and no other place is looked in.
 fn receiver(settings: &Settings) -> Option<(String, Option<String>)> {
-  let kept = settings
-    .root()
-    .parent()
-    .map(|root| env_file(&root.join(RECEIVER_FILE)))
-    .unwrap_or_default();
+  let kept = env_file(&settings.data_root().join(RECEIVER_FILE));
   let named = |name: &str| {
     std::env::var(name)
       .ok()

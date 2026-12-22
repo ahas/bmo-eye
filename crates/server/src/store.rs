@@ -19,6 +19,15 @@ fn now_ms() -> i64 {
     .unwrap_or(0)
 }
 
+/// The columns `read_look` reads, in its order.
+const LOOK_COLUMNS: &str = "id, mode, state, question, sources, options, backend, chain, answer, speech, \
+                            frames, pages, usage, error, labels, created_at, started_at, ended_at, subject";
+
+/// A value as its column keeps it, none where there is none.
+fn column<T: serde::Serialize>(value: Option<&T>) -> Result<Option<String>, String> {
+  value.map(serde_json::to_string).transpose().map_err(|e| e.to_string())
+}
+
 impl Store {
   pub fn open(root: &Path) -> Result<Store, String> {
     std::fs::create_dir_all(root.join("uploads")).map_err(|e| format!("{}: {e}", root.display()))?;
@@ -85,12 +94,7 @@ impl Store {
   pub fn look(&self, id: i64) -> Result<Look, String> {
     let conn = self.lock();
     let row = conn
-      .query_row(
-        "select id, mode, state, question, sources, options, backend, chain, answer, speech, frames, pages,
-                usage, error, labels, created_at, started_at, ended_at, subject from looks where id = ?1",
-        params![id],
-        read_look,
-      )
+      .query_row(&format!("select {LOOK_COLUMNS} from looks where id = ?1"), params![id], read_look)
       .optional()
       .map_err(|e| e.to_string())?;
     row.ok_or_else(|| "not-found".to_string())
@@ -104,29 +108,15 @@ impl Store {
     state: Option<&str>,
   ) -> Result<LookPage, String> {
     let conn = self.lock();
-    let mut sql = String::from(
-      "select id, mode, state, question, sources, options, backend, chain, answer, speech, frames, pages,
-              usage, error, labels, created_at, started_at, ended_at, subject from looks where id > ?1",
-    );
-    if mode.is_some() {
-      sql.push_str(" and mode = ?2");
-    }
-    if state.is_some() {
-      sql.push_str(if mode.is_some() { " and state = ?3" } else { " and state = ?2" });
-    }
-    sql.push_str(" order by id desc limit ?4");
-    let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
-    let mode_v = mode.unwrap_or("");
-    let state_v = state.unwrap_or("");
-    let take = limit.max(1) + 1;
-    let (p1, p2, p3) = match (mode, state) {
-      (Some(_), Some(_)) => (after.unwrap_or(i64::MIN), mode_v, state_v),
-      (Some(_), None) => (after.unwrap_or(i64::MIN), mode_v, state_v),
-      (None, Some(_)) => (after.unwrap_or(i64::MIN), state_v, state_v),
-      (None, None) => (after.unwrap_or(i64::MIN), mode_v, state_v),
-    };
+    let mut stmt = conn
+      .prepare(&format!(
+        "select {LOOK_COLUMNS} from looks
+         where id > ?1 and (?2 is null or mode = ?2) and (?3 is null or state = ?3)
+         order by id desc limit ?4"
+      ))
+      .map_err(|e| e.to_string())?;
     let rows = stmt
-      .query_map(params![p1, p2, p3, take], read_look)
+      .query_map(params![after.unwrap_or(i64::MIN), mode, state, limit.max(1) + 1], read_look)
       .map_err(|e| e.to_string())?
       .collect::<Result<Vec<_>, _>>()
       .map_err(|e| e.to_string())?;
@@ -150,36 +140,11 @@ impl Store {
 
   pub fn finish(&self, id: i64, state: State, outcome: &Outcome) -> Result<(), String> {
     let chain = serde_json::to_string(&outcome.chain).map_err(|e| e.to_string())?;
-    let backend = outcome
-      .backend
-      .as_ref()
-      .map(serde_json::to_string)
-      .transpose()
-      .map_err(|e| e.to_string())?;
-    let answer = outcome
-      .answer
-      .as_ref()
-      .map(serde_json::to_string)
-      .transpose()
-      .map_err(|e| e.to_string())?;
-    let speech = outcome
-      .speech
-      .as_ref()
-      .map(serde_json::to_string)
-      .transpose()
-      .map_err(|e| e.to_string())?;
-    let frames = outcome
-      .frames
-      .as_ref()
-      .map(serde_json::to_string)
-      .transpose()
-      .map_err(|e| e.to_string())?;
-    let pages = outcome
-      .pages
-      .as_ref()
-      .map(serde_json::to_string)
-      .transpose()
-      .map_err(|e| e.to_string())?;
+    let backend = column(outcome.backend.as_ref())?;
+    let answer = column(outcome.answer.as_ref())?;
+    let speech = column(outcome.speech.as_ref())?;
+    let frames = column(outcome.frames.as_ref())?;
+    let pages = column(outcome.pages.as_ref())?;
     let usage = serde_json::to_string(&outcome.usage).map_err(|e| e.to_string())?;
     let conn = self.lock();
     conn

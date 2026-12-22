@@ -154,7 +154,12 @@ struct Watching {
 // One of the vision unit's sub-verbs, answered as its own exit: the same verb the eye group's first-class
 // commands hand over (`bmo see`, `bmo read`, `bmo watch`).
 async fn hand(step: Eye) -> ExitCode {
-  match command(step).await {
+  exit(command(step).await)
+}
+
+/// The exit a command ends on, its failure told on standard error.
+fn exit(done: Result<(), String>) -> ExitCode {
+  match done {
     Ok(()) => ExitCode::SUCCESS,
     Err(e) => {
       eprintln!("bmo-eye: {e}");
@@ -170,6 +175,12 @@ fn read_token(settings: &Settings) -> Result<String, String> {
     .map_err(|e| format!("{}: {e}", path.display()))
 }
 
+/// A client of the service the settings name, under its own token.
+fn own_client(settings: &Settings) -> Result<EyeClient, String> {
+  let token = read_token(settings)?;
+  Ok(EyeClient::new(format!("http://{}", settings.listen)).with_token(token))
+}
+
 #[tokio::main]
 async fn main() -> ExitCode {
   let cli = Cli::parse();
@@ -182,20 +193,8 @@ async fn main() -> ExitCode {
       }
       ExitCode::SUCCESS
     }
-    Step::Serve { settings } => match serve(settings).await {
-      Ok(()) => ExitCode::SUCCESS,
-      Err(e) => {
-        eprintln!("bmo-eye: {e}");
-        ExitCode::FAILURE
-      }
-    },
-    Step::Health { settings } => match health(settings).await {
-      Ok(()) => ExitCode::SUCCESS,
-      Err(e) => {
-        eprintln!("bmo-eye: {e}");
-        ExitCode::FAILURE
-      }
-    },
+    Step::Serve { settings } => exit(serve(settings).await),
+    Step::Health { settings } => exit(health(settings).await),
     Step::Tool { settings } => {
       tool(settings).await;
       ExitCode::SUCCESS
@@ -208,11 +207,7 @@ async fn main() -> ExitCode {
 }
 
 async fn serve(settings: Option<PathBuf>) -> Result<(), String> {
-  if let Some(path) = &settings {
-    // SAFETY: the server reads its settings before it starts any task.
-    unsafe { std::env::set_var("BMO_EYE_SETTINGS", path) };
-  }
-  let settings = Settings::load()?;
+  let settings = Settings::load(settings)?;
   let root = settings.root();
   std::fs::create_dir_all(&root).map_err(|e| format!("{}: {e}", root.display()))?;
   let token = read_or_make_token(&expand(&settings.token_file))?;
@@ -247,9 +242,8 @@ async fn shutdown() {
 }
 
 async fn command(step: Eye) -> Result<(), String> {
-  let settings = Settings::load()?;
-  let token = read_token(&settings)?;
-  let client = EyeClient::new(format!("http://{}", settings.listen)).with_token(token);
+  let settings = Settings::load(None)?;
+  let client = own_client(&settings)?;
   // The sources are judged against the folders the receiver answers for the hand this command is run by, and
   // that ground is read only where a source is a path on this machine: a step in an agent's turn reaches that
   // agent's account's folders alone, a step whose ground cannot be read is refused rather than let reach every
@@ -407,13 +401,8 @@ async fn show(client: EyeClient, new: NewLook, wait: i64, json: bool) -> Result<
 
 /// `bmo-eye health`: the deployment's health command, asking the service the settings name.
 async fn health(settings: Option<PathBuf>) -> Result<(), String> {
-  if let Some(path) = &settings {
-    // SAFETY: the process reads its settings before it asks anything.
-    unsafe { std::env::set_var("BMO_EYE_SETTINGS", path) };
-  }
-  let settings = Settings::load()?;
-  let token = read_token(&settings)?;
-  let client = EyeClient::new(format!("http://{}", settings.listen)).with_token(token);
+  let settings = Settings::load(settings)?;
+  let client = own_client(&settings)?;
   let health = client.health().await?;
   if health.ready {
     println!("ready {} {}", health.version, settings.listen);
@@ -440,11 +429,7 @@ async fn tool_answer(settings: Option<PathBuf>) -> serde_json::Value {
     Ok(v) => v,
     Err(e) => return refusal(&format!("the call did not read as JSON: {e}")),
   };
-  if let Some(path) = &settings {
-    // SAFETY: the process reads its settings before it asks the service anything.
-    unsafe { std::env::set_var("BMO_EYE_SETTINGS", path) };
-  }
-  let settings = match Settings::load() {
+  let settings = match Settings::load(settings) {
     Ok(s) => s,
     Err(e) => return refusal(&e),
   };
