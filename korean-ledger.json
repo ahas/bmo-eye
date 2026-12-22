@@ -1,4 +1,4 @@
 {
   "crates/server/src/english.rs": 3,
-  "scripts/transcribe.py": 14
+  "scripts/transcribing/reading.py": 14
 }
