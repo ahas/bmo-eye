@@ -10,6 +10,7 @@ version = "0.0.0"
 edition = "2024"
 license = "MIT"
 
+# Lines bmo-chat's shared-versions.toml lists are copied from it whole, features this unit does not use included.
 [workspace.dependencies]
 axum = { version = "0.8.9", features = ["macros", "multipart", "ws"] }
 base64 = "0.22.1"
