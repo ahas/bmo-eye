@@ -23,7 +23,6 @@ from transcribing.markdown import own_markdown
 
 # ------------------------------------------------ the owner's PC, through the jake hub's control API
 
-TRANSFER_CHUNK = 1 << 20   # the bytes of an upload sent in one piece of the request body
 FETCH_SUFFIXES = IMAGE_SUFFIXES | OFFICE_SUFFIXES | {".pdf"}
 
 

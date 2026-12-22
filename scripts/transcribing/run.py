@@ -15,16 +15,15 @@ from pathlib import Path
 
 from transcribing.common import code_commit, load_manifest, now, run_folder, tally, write_json
 from transcribing.scan import cmd_scan
-from transcribing.engine import BackendPool, check_engines, load_backends
+from transcribing.engine import Backend, BackendPool, check_engines, load_backends
 from transcribing.reading import MARKERS, read_document, share_record
 from transcribing.correction import correct_document, load_terms
 from transcribing.markdown import load_record, markdown_names, write_document
 from transcribing.hub import Hub, HubError, cmd_fetch, merge_place, place_files
 
 
-def open_engines(args: argparse.Namespace, needed: bool) -> tuple[BackendPool | None, dict, list[str]]:
+def open_engines(args: argparse.Namespace, backends: list[Backend], needed: bool) -> tuple[BackendPool | None, dict]:
     """The engines the run was given, each checked by a picture it must read, and the pool that asks them."""
-    backends, notes = load_backends(args.settings, args.allow_hosted)
     checked: dict[str, dict] = {}
     if backends and needed:
         backends, checked = check_engines(backends, args.timeout)
@@ -33,7 +32,7 @@ def open_engines(args: argparse.Namespace, needed: bool) -> tuple[BackendPool | 
                 print(f"  probe {name}: ok — reads as {info['model']}, {info['seconds']}s")
             else:
                 print(f"  probe {name}: set aside — {info['probe']}")
-    return (BackendPool(backends) if (backends or checked) else None), checked, notes
+    return (BackendPool(backends) if (backends or checked) else None), checked
 
 
 def engine_key(checked: dict, hosted: bool) -> str | None:
@@ -98,7 +97,8 @@ def read_documents(args: argparse.Namespace, after=None) -> int:
     if not backends and (engine_pages or pictured):
         print("no engine answers, and pages need one: only the text layers will be read", file=sys.stderr)
 
-    pool, checked, _ = open_engines(args, bool(engine_pages or pictured or getattr(args, "engine_needed", False)))
+    needed = bool(engine_pages or pictured or getattr(args, "engine_needed", False))
+    pool, checked = open_engines(args, backends, needed)
     args.engine_key = engine_key(checked, args.allow_hosted)
     Path(args.pages).mkdir(parents=True, exist_ok=True)
     log = open(out / "read.log", "a", encoding="utf-8")
@@ -225,22 +225,34 @@ def cmd_read(args: argparse.Namespace) -> int:
     return read_documents(args)
 
 
+def no_corrections() -> dict:
+    return {"documents": 0, "asked": 0, "applied": 0, "refused": 0, "failed": 0}
+
+
+def correct_record(record: dict, path: Path, pool: BackendPool, terms: list[str], terms_sha: str,
+                   args: argparse.Namespace, totals: dict, lock: threading.Lock) -> None:
+    """One document's record corrected, saved where a page was asked, and counted into the run's totals."""
+    counts = correct_document(record, pool, terms, terms_sha, args)
+    if counts["asked"]:
+        write_json(path, record)
+    with lock:
+        totals["documents"] += 1
+        for key in counts:
+            totals[key] += counts[key]
+
+
 def correct_run(args: argparse.Namespace, pool: BackendPool, terms: list[str], terms_sha: str) -> dict:
     """Every document record of a run corrected; the totals of what the engine was asked and what was applied."""
     out = run_folder(args)
-    totals = {"documents": 0, "asked": 0, "applied": 0, "refused": 0, "failed": 0}
-    files = [path for path in sorted((out / "pages").glob("*.json"))]
+    totals = no_corrections()
+    lock = threading.Lock()
+    files = sorted((out / "pages").glob("*.json"))
 
     def one(path: Path) -> None:
         record = load_record(path.parent, path.stem)
         if record is None or record.get("shared_from") or record.get("status") == "reading":
             return
-        counts = correct_document(record, pool, terms, terms_sha, args)
-        if counts["asked"]:
-            write_json(path, record)
-        totals["documents"] += 1
-        for key in counts:
-            totals[key] += counts[key]
+        correct_record(record, path, pool, terms, terms_sha, args, totals, lock)
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, args.jobs)) as threads:
         list(threads.map(one, files))
@@ -250,7 +262,8 @@ def correct_run(args: argparse.Namespace, pool: BackendPool, terms: list[str], t
 def cmd_correct(args: argparse.Namespace) -> int:
     out = run_folder(args)
     terms, terms_sha = load_terms(Path(args.terms))
-    pool, checked, _ = open_engines(args, True)
+    backends, _ = load_backends(args.settings, args.allow_hosted)
+    pool, checked = open_engines(args, backends, True)
     if pool is None:
         print("no engine answers: nothing can be corrected", file=sys.stderr)
         return 1
@@ -264,25 +277,35 @@ def cmd_correct(args: argparse.Namespace) -> int:
     return 0
 
 
+def nothing_written() -> dict:
+    return {"written": 0, "rewritten": 0, "unchanged": 0, "kept": [], "errors": [], "files": []}
+
+
+def write_beside(row: dict, pages_dir: Path, target: Path, run: str, commit: str) -> dict:
+    """One document's Markdown written, and what became of the file."""
+    outcome, _ = write_document(row, pages_dir, target, run, commit)
+    return {"rel_path": row["rel_path"], "md": str(target),
+            "md_rel": str(Path(row["rel_path"]).with_name(target.name).as_posix()),
+            "own": outcome in ("written", "rewritten", "unchanged"), "outcome": outcome}
+
+
+def tally_written(summary: dict, item: dict) -> None:
+    summary["files"].append(item)
+    if item["own"]:
+        summary[item["outcome"]] += 1
+    elif item["outcome"] == "kept":
+        summary["kept"].append({"document": item["rel_path"], "md": item["md"]})
+    else:
+        summary["errors"].append({"document": item["rel_path"], "reason": item["outcome"]})
+
+
 def write_run(args: argparse.Namespace, rows: list[dict], out: Path) -> dict:
     """The Markdown beside every document of a manifest, and what became of each file."""
     names = markdown_names(rows)
     commit = code_commit()
-    summary = {"at": now(), "commit": commit, "written": 0, "rewritten": 0, "unchanged": 0, "kept": [], "errors": [],
-               "files": []}
+    summary = {"at": now(), "commit": commit, **nothing_written()}
     for row in rows:
-        target = names[row["source_path"]]
-        outcome, _ = write_document(row, out / "pages", target, args.run, commit)
-        item = {"rel_path": row["rel_path"], "md": str(target),
-                "md_rel": str(Path(row["rel_path"]).with_name(target.name).as_posix()),
-                "own": outcome in ("written", "rewritten", "unchanged"), "outcome": outcome}
-        summary["files"].append(item)
-        if outcome in ("written", "rewritten", "unchanged"):
-            summary[outcome] += 1
-        elif outcome == "kept":
-            summary["kept"].append({"document": row["rel_path"], "md": str(target)})
-        else:
-            summary["errors"].append({"document": row["rel_path"], "reason": outcome})
+        tally_written(summary, write_beside(row, out / "pages", names[row["source_path"]], args.run, commit))
     return summary
 
 
@@ -341,36 +364,22 @@ def cmd_run(args: argparse.Namespace) -> int:
     names = markdown_names(manifest_rows)
     commit = code_commit()
     lock = threading.Lock()
-    stats = {"corrected": {"documents": 0, "asked": 0, "applied": 0, "refused": 0, "failed": 0},
-             "write": {"written": 0, "rewritten": 0, "unchanged": 0, "kept": [], "errors": [], "files": []},
+    stats = {"corrected": no_corrections(),
+             "write": nothing_written(),
              "place": {"placed": [], "unchanged": [], "refused": [], "failed": []}}
     pages_dir = out / "pages"
 
     def after(record: dict, row: dict, pool: BackendPool | None) -> None:
         if terms and pool is not None and not record.get("shared_from") and record.get("status") != "reading":
-            counts = correct_document(record, pool, terms, terms_sha, args)
-            if counts["asked"]:
-                write_json(pages_dir / f"{record['doc_id']}.json", record)
-            with lock:
-                stats["corrected"]["documents"] += 1
-                for key in counts:
-                    stats["corrected"][key] += counts[key]
+            correct_record(record, pages_dir / f"{record['doc_id']}.json", pool, terms, terms_sha, args,
+                           stats["corrected"], lock)
         target = names[row["source_path"]]
-        outcome, _ = write_document(row, pages_dir, target, args.run, commit)
-        item = {"rel_path": row["rel_path"], "md": str(target),
-                "md_rel": str(Path(row["rel_path"]).with_name(target.name).as_posix()),
-                "own": outcome in ("written", "rewritten", "unchanged"), "outcome": outcome}
+        item = write_beside(row, pages_dir, target, args.run, commit)
         placed = None
         if hub is not None and item["own"]:
             placed = place_files(hub, args.remote, [(item["md_rel"], target)])
         with lock:
-            stats["write"]["files"].append(item)
-            if item["own"]:
-                stats["write"][outcome] += 1
-            elif outcome == "kept":
-                stats["write"]["kept"].append({"document": row["rel_path"], "md": str(target)})
-            else:
-                stats["write"]["errors"].append({"document": row["rel_path"], "reason": outcome})
+            tally_written(stats["write"], item)
             if placed:
                 merge_place(stats["place"], placed)
 

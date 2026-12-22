@@ -248,7 +248,7 @@ def new_reading() -> Reading:
                    calls=0, parts=0, backend="", model="", sent_px=None)
 
 
-def merge_reading(into: Reading, part: dict, text_of_part: str | None = None) -> None:
+def merge_reading(into: Reading, part: dict) -> None:
     """Fold one called answer into a reading; a part's tokens count toward the reading that used its words."""
     into["seconds"] = round(into["seconds"] + (part.get("seconds") or 0), 1)
     into["prompt_tokens"] += part.get("prompt_tokens") or 0
