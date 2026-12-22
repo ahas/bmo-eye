@@ -682,6 +682,22 @@ async fn a_read_look_asks_the_vision_service_for_the_default_cap_or_the_one_it_w
   }
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn a_read_of_a_broken_pdf_fails_and_leaves_no_work_behind() {
+  let service = service().await;
+  let client = service.client();
+  let upload = client.upload(b"not a pdf".to_vec(), "application/pdf").await.unwrap();
+  let look = client
+    .create(&upload_look(Mode::Read, "what is written?", upload.id), 30_000)
+    .await
+    .unwrap();
+
+  assert_eq!(look.state, "failed", "{look:?}");
+  assert!(look.error.as_deref().unwrap_or_default().contains("pdftoppm"), "{look:?}");
+  let left: Vec<_> = std::fs::read_dir(service.dir.join("work")).unwrap().flatten().collect();
+  assert!(left.is_empty(), "{left:?}");
+}
+
 #[tokio::test]
 async fn a_multi_page_read_keeps_a_page_cut_at_its_cap() {
   // The first page is cut at its cap with words written; the second answers whole.

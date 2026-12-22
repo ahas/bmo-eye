@@ -1,6 +1,6 @@
 //! The work behind one look: the sources, a video's frames and speech, then the chain (`docs/modes.md`).
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use bmo_eye_client::State as LookState;
@@ -13,6 +13,26 @@ use crate::ground::Ground;
 use crate::media::{self, ImagePart, Material};
 use crate::routes::App;
 use crate::store::Outcome;
+
+/// The folder one look's work is written into, taken away when it goes out of scope. Nothing makes it before
+/// something is written.
+struct WorkDir(PathBuf);
+
+impl WorkDir {
+  fn of(settings: &Settings, look: i64) -> WorkDir {
+    WorkDir(expand(&settings.media.work_dir).join(format!("look-{look}")))
+  }
+}
+
+impl Drop for WorkDir {
+  fn drop(&mut self) {
+    if let Err(e) = std::fs::remove_dir_all(&self.0)
+      && e.kind() != std::io::ErrorKind::NotFound
+    {
+      eprintln!("bmo-eye: the work folder {}: {e}", self.0.display());
+    }
+  }
+}
 
 /// Runs a look to its end and records what came of it.
 pub(crate) async fn run_look(app: Arc<App>, id: i64, ground: Option<Ground>) {
@@ -76,10 +96,12 @@ async fn gather(
   question: String,
 ) -> Result<Material, String> {
   let settings = &app.settings;
+  let work = WorkDir::of(settings, look.id);
   let mut images = Vec::new();
   let mut video: Option<PathBuf> = None;
   for (i, source) in look.sources.iter().enumerate() {
-    let (bytes, media, path) = media::read_source(settings, &app.store, source, ground).await?;
+    let fetched = work.0.join(format!("{i}.mp4"));
+    let (bytes, media, path) = media::read_source(settings, &app.store, source, ground, &fetched).await?;
     match mode {
       Mode::Watch => {
         // The video is always a copy this service wrote or fetched in its work folder, so ffprobe and ffmpeg
@@ -87,20 +109,18 @@ async fn gather(
         video = match path {
           Some(p) => Some(p),
           None => {
-            let p = expand(&settings.media.work_dir).join(format!("look-{}-{i}.video", look.id));
-            let written = p.parent().map(|dir| std::fs::create_dir_all(dir).is_ok()).unwrap_or(false)
-              && std::fs::write(&p, &bytes).is_ok();
+            let p = work.0.join(format!("{i}.video"));
+            let written = std::fs::create_dir_all(&work.0).is_ok() && std::fs::write(&p, &bytes).is_ok();
             if written { Some(p) } else { None }
           }
         };
       }
       _ if media == "application/pdf" => {
-        let p = expand(&settings.media.work_dir).join(format!("look-{}-{i}.pdf", look.id));
-        if let Some(dir) = p.parent() {
-          let _ = std::fs::create_dir_all(dir);
-        }
-        std::fs::write(&p, &bytes).map_err(|e| e.to_string())?;
-        images.append(&mut media::pdf_pages(settings, &p, look.options.pages.as_deref())?);
+        let pdf = work.0.join(format!("{i}.pdf"));
+        let _ = std::fs::create_dir_all(&work.0);
+        std::fs::write(&pdf, &bytes).map_err(|e| e.to_string())?;
+        let drawn = work.0.join(format!("{i}-pages"));
+        images.append(&mut media::pdf_pages(&pdf, &drawn, look.options.pages.as_deref())?);
       }
       _ => images.push(ImagePart {
         bytes,
@@ -110,7 +130,7 @@ async fn gather(
   }
   if mode == Mode::Watch {
     let video = video.ok_or("the video could not be read")?;
-    return video_material(settings, look, &video, question).await;
+    return video_material(settings, look, &work, &video, question).await;
   }
   Ok(Material {
     text: question,
@@ -123,13 +143,21 @@ async fn gather(
 async fn video_material(
   settings: &Settings,
   look: &Look,
-  video: &std::path::Path,
+  work: &WorkDir,
+  video: &Path,
   question: String,
 ) -> Result<Material, String> {
   let options = &look.options;
-  let (frames, fps) =
-    media::frames(settings, video, options.max_frames, options.fps, options.start_s, options.end_s)
-      .map_err(|e| format!("the frames: {e}"))?;
+  let (frames, fps) = media::frames(
+    settings,
+    video,
+    &work.0.join("frames"),
+    options.max_frames,
+    options.fps,
+    options.start_s,
+    options.end_s,
+  )
+  .map_err(|e| format!("the frames: {e}"))?;
   if frames.is_empty() {
     return Err("no frame was taken from the video".into());
   }
@@ -145,7 +173,7 @@ async fn video_material(
     speech: None,
   };
   if options.speech {
-    match heard(settings, video, &options.language, look.id).await {
+    match heard(settings, work, video, &options.language, look.id).await {
       Ok(speech) => {
         material.text = format!("{question}\n\n[Speech transcript]\n{}", speech.text);
         material.speech = Some(speech);
@@ -153,22 +181,23 @@ async fn video_material(
       Err(e) => material.text = format!("{question}\n\n[The speech could not be transcribed: {e}]"),
     }
   }
-  let _ = std::fs::remove_file(video);
   Ok(material)
 }
 
 /// What was said in the video; a failure is logged, and the look goes on without it.
 async fn heard(
   settings: &Settings,
-  video: &std::path::Path,
+  work: &WorkDir,
+  video: &Path,
   language: &str,
   look: i64,
 ) -> Result<Speech, String> {
-  let wav =
-    media::audio(settings, video).inspect_err(|e| eprintln!("bmo-eye: the audio of look {look}: {e}"))?;
-  let speech = media::speech(settings, &wav, language).await;
-  let _ = std::fs::remove_file(&wav);
-  speech.inspect_err(|e| eprintln!("bmo-eye: the speech of look {look}: {e}"))
+  let wav = work.0.join("audio.wav");
+  media::audio(settings, video, &wav)
+    .inspect_err(|e| eprintln!("bmo-eye: the audio of look {look}: {e}"))?;
+  media::speech(settings, &wav, language, look)
+    .await
+    .inspect_err(|e| eprintln!("bmo-eye: the speech of look {look}: {e}"))
 }
 
 /// Asks the chain about each page alone and stops at the first page no backend answers. The look's outcome is the

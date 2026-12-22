@@ -118,17 +118,11 @@ pub fn declared_media(header: Option<&str>, url: &str) -> String {
     .unwrap_or_else(|| "application/octet-stream".into())
 }
 
-/// A YouTube link, fetched by yt-dlp into the work folder: the video at 720p at most, with its audio.
-pub async fn youtube(settings: &Settings, url: &str) -> Result<(Vec<u8>, PathBuf), String> {
-  pull_video(settings, url, &format!("yt-{}", std::process::id())).await
-}
-
-/// Pull a video into the work folder with the configured yt-dlp: at 720p at most, with its audio, merged
-/// into an mp4 named after the stem.
-async fn pull_video(settings: &Settings, url: &str, stem: &str) -> Result<(Vec<u8>, PathBuf), String> {
-  let dir = expand(&settings.media.work_dir);
-  tokio::fs::create_dir_all(&dir).await.map_err(|e| e.to_string())?;
-  let target = dir.join(format!("{stem}.mp4"));
+/// Pull a video to `target` with the configured yt-dlp: at 720p at most, with its audio, merged into an mp4.
+async fn pull_video(settings: &Settings, url: &str, target: &Path) -> Result<Vec<u8>, String> {
+  if let Some(dir) = target.parent() {
+    tokio::fs::create_dir_all(dir).await.map_err(|e| e.to_string())?;
+  }
   let out = tokio::process::Command::new(expand(&settings.media.ytdlp))
     .arg("--no-warnings")
     .arg("-f")
@@ -136,7 +130,7 @@ async fn pull_video(settings: &Settings, url: &str, stem: &str) -> Result<(Vec<u
     .arg("--merge-output-format")
     .arg("mp4")
     .arg("-o")
-    .arg(&target)
+    .arg(target)
     .arg(url)
     .output()
     .await
@@ -144,28 +138,27 @@ async fn pull_video(settings: &Settings, url: &str, stem: &str) -> Result<(Vec<u
   if !out.status.success() {
     return Err(format!("yt-dlp: {}", String::from_utf8_lossy(&out.stderr).trim()));
   }
-  let bytes = tokio::fs::read(&target).await.map_err(|e| format!("{}: {e}", target.display()))?;
-  Ok((bytes, target))
+  tokio::fs::read(target).await.map_err(|e| format!("{}: {e}", target.display()))
 }
 
-/// The file a video page holds, pulled by yt-dlp into the work folder under a name no other source of
-/// the same process takes.
-async fn video_page(settings: &Settings, url: &str) -> Result<(Vec<u8>, String, Option<PathBuf>), String> {
-  let nanos = std::time::SystemTime::now()
-    .duration_since(std::time::UNIX_EPOCH)
-    .map(|d| d.as_nanos())
-    .unwrap_or(0);
-  let stem = format!("video-{}-{nanos}", std::process::id());
-  let (bytes, path) = pull_video(settings, url, &stem).await.map_err(|e| format!("{url}: {e}"))?;
-  Ok((bytes, "video/mp4".into(), Some(path)))
+/// The file a video page holds, pulled by yt-dlp to `target`.
+async fn video_page(
+  settings: &Settings,
+  url: &str,
+  target: &Path,
+) -> Result<(Vec<u8>, String, Option<PathBuf>), String> {
+  let bytes = pull_video(settings, url, target).await.map_err(|e| format!("{url}: {e}"))?;
+  Ok((bytes, "video/mp4".into(), Some(target.to_path_buf())))
 }
 
-/// The source's bytes and type, read where the source stands.
+/// The source's bytes and type, read where the source stands. A video yt-dlp pulls lands at `fetched`, whose path
+/// is answered beside the bytes.
 pub async fn read_source(
   settings: &Settings,
   store: &Store,
   source: &Source,
   ground: Option<&Ground>,
+  fetched: &Path,
 ) -> Result<(Vec<u8>, String, Option<PathBuf>), String> {
   let kind = source.kind.as_str();
   match kind {
@@ -188,11 +181,11 @@ pub async fn read_source(
         return Err(format!("{url}: a source address must be https"));
       }
       if is_youtube(&url) {
-        let (bytes, path) = youtube(settings, &url).await?;
-        return Ok((bytes, "video/mp4".into(), Some(path)));
+        let bytes = pull_video(settings, &url, fetched).await?;
+        return Ok((bytes, "video/mp4".into(), Some(fetched.to_path_buf())));
       }
       if is_video_page(&url) {
-        return video_page(settings, &url).await;
+        return video_page(settings, &url, fetched).await;
       }
       let resp = reqwest::get(&url).await.map_err(|e| format!("{url}: {e}"))?;
       let status = resp.status();
@@ -211,7 +204,7 @@ pub async fn read_source(
       }
       // The address answered something a look cannot read, usually an HTML page: it may still hold a
       // video that an yt-dlp extractor knows.
-      match video_page(settings, &url).await {
+      match video_page(settings, &url, fetched).await {
         Ok(resolved) => Ok(resolved),
         // Bytes the server labelled with no type at all may be media ffmpeg reads; they pass as they are.
         Err(_) if media == "application/octet-stream" => Ok((bytes, media, None)),
@@ -224,56 +217,61 @@ pub async fn read_source(
 
 /// A look's sources as the answer records them.
 pub fn describe(source: &SourceRef, bytes: i64, media: &str) -> Source {
-  match source {
-    SourceRef::Upload { upload_id } => Source {
-      kind: "upload".into(),
-      upload_id: Some(*upload_id),
-      url: None,
-      path: None,
-      media_type: Some(media.into()),
-      bytes,
-      width: None,
-      height: None,
-      duration_ms: None,
-    },
-    SourceRef::Url { url } => Source {
-      kind: "url".into(),
-      upload_id: None,
-      url: Some(url.clone()),
-      path: None,
-      media_type: Some(media.into()),
-      bytes,
-      width: None,
-      height: None,
-      duration_ms: None,
-    },
-    SourceRef::Path { path } => Source {
-      kind: "path".into(),
-      upload_id: None,
-      url: None,
-      path: Some(path.clone()),
-      media_type: Some(media.into()),
-      bytes,
-      width: None,
-      height: None,
-      duration_ms: None,
-    },
+  let (kind, upload_id, url, path) = match source {
+    SourceRef::Upload { upload_id } => ("upload", Some(*upload_id), None, None),
+    SourceRef::Url { url } => ("url", None, Some(url.clone()), None),
+    SourceRef::Path { path } => ("path", None, None, Some(path.clone())),
+  };
+  Source {
+    kind: kind.into(),
+    upload_id,
+    url,
+    path,
+    media_type: Some(media.into()),
+    bytes,
+    width: None,
+    height: None,
+    duration_ms: None,
   }
 }
 
-/// A video's frames, taken with ffmpeg into the work folder.
+/// The pictures a program wrote into `dir` under one extension, in name order, the first `at_most` of them.
+fn pictures(
+  dir: &Path,
+  extension: &str,
+  media_type: &str,
+  at_most: usize,
+) -> Result<Vec<ImagePart>, String> {
+  let mut files: Vec<PathBuf> = std::fs::read_dir(dir)
+    .map_err(|e| e.to_string())?
+    .filter_map(|e| e.ok().map(|e| e.path()))
+    .filter(|p| p.extension().and_then(|e| e.to_str()) == Some(extension))
+    .collect();
+  files.sort();
+  files.truncate(at_most);
+  files
+    .iter()
+    .map(|f| {
+      Ok(ImagePart {
+        bytes: std::fs::read(f).map_err(|e| e.to_string())?,
+        media_type: media_type.into(),
+      })
+    })
+    .collect()
+}
+
+/// A video's frames, taken with ffmpeg into `dir`.
 pub fn frames(
   settings: &Settings,
   video: &Path,
+  dir: &Path,
   count: i64,
   fps: f64,
   start: f64,
   end: Option<f64>,
 ) -> Result<(Vec<ImagePart>, f64), String> {
   let ffmpeg = &settings.media.ffmpeg;
-  let dir = expand(&settings.media.work_dir).join(format!("frames-{}", std::process::id()));
-  let _ = std::fs::remove_dir_all(&dir);
-  std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+  std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
   let duration = probe_duration(settings, video)?;
   let from = start.max(0.0);
   let to = end.unwrap_or(duration).min(duration);
@@ -298,22 +296,8 @@ pub fn frames(
     .arg("3")
     .arg(dir.join("f%05d.jpg"));
   run(&mut cmd)?;
-  let mut files: Vec<PathBuf> = std::fs::read_dir(&dir)
-    .map_err(|e| e.to_string())?
-    .filter_map(|e| e.ok().map(|e| e.path()))
-    .filter(|p| p.extension().and_then(|e| e.to_str()) == Some("jpg"))
-    .collect();
-  files.sort();
-  files.truncate(count as usize);
-  let mut parts = Vec::new();
-  for f in &files {
-    parts.push(ImagePart {
-      bytes: std::fs::read(f).map_err(|e| e.to_string())?,
-      media_type: "image/jpeg".into(),
-    });
-  }
-  let effective = if parts.len() as f64 > 0.0 { parts.len() as f64 / span } else { 0.0 };
-  let _ = std::fs::remove_dir_all(&dir);
+  let parts = pictures(dir, "jpg", "image/jpeg", count as usize)?;
+  let effective = if parts.is_empty() { 0.0 } else { parts.len() as f64 / span };
   Ok((parts, effective))
 }
 
@@ -335,11 +319,11 @@ pub fn probe_duration(settings: &Settings, video: &Path) -> Result<f64, String> 
     .map_err(|e| format!("the video's length did not read: {e}"))
 }
 
-/// The video's audio, as a 16 kHz mono WAV the speech model reads.
-pub fn audio(settings: &Settings, video: &Path) -> Result<PathBuf, String> {
-  let dir = expand(&settings.media.work_dir);
-  std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-  let wav = dir.join(format!("audio-{}.wav", std::process::id()));
+/// The video's audio, written to `wav` as the 16 kHz mono the speech model reads.
+pub fn audio(settings: &Settings, video: &Path, wav: &Path) -> Result<(), String> {
+  if let Some(dir) = wav.parent() {
+    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+  }
   let mut cmd = tokio::process::Command::new(&settings.media.ffmpeg);
   cmd
     .arg("-v")
@@ -354,17 +338,17 @@ pub fn audio(settings: &Settings, video: &Path) -> Result<PathBuf, String> {
     .arg("16000")
     .arg("-c:a")
     .arg("pcm_s16le")
-    .arg(&wav);
+    .arg(wav);
   run(&mut cmd)?;
-  Ok(wav)
+  Ok(())
 }
 
 /// Read a video's speech on the speech node's CPU through the jake hub (`docs/engines.md`).
 ///
 /// The audio is carried to the node by the hub's own upload (a command line is no place for megabytes),
 /// read by the whisper the node installed in stage 1, and the transcript is answered back on the exec's
-/// stream.
-pub async fn speech(settings: &Settings, wav: &Path, language: &str) -> Result<Speech, String> {
+/// stream. `look` names the files on the node, so that two looks read there side by side.
+pub async fn speech(settings: &Settings, wav: &Path, language: &str, look: i64) -> Result<Speech, String> {
   if !settings.speech.enabled {
     return Err("speech is turned off in the settings".into());
   }
@@ -372,7 +356,7 @@ pub async fn speech(settings: &Settings, wav: &Path, language: &str) -> Result<S
     return Err("no speech node is named in the settings (speech.agent)".into());
   }
   let started = std::time::Instant::now();
-  let stem = format!("bmo-eye-speech-{}", std::process::id());
+  let stem = format!("bmo-eye-speech-{}-{look}", std::process::id());
   let remote = format!("/tmp/{stem}.wav");
   let out_json = format!("/tmp/{stem}.json");
   let token = hub_token(&settings.speech.hub_env)?;
@@ -448,11 +432,9 @@ fn hub_token(env_file: &str) -> Result<String, String> {
   Err(format!("{}: no JAKE_CONTROL_TOKEN", path.display()))
 }
 
-/// One page of a PDF as a picture.
-pub fn pdf_pages(settings: &Settings, pdf: &Path, pages: Option<&[i64]>) -> Result<Vec<ImagePart>, String> {
-  let dir = expand(&settings.media.work_dir).join(format!("pdf-{}", std::process::id()));
-  let _ = std::fs::remove_dir_all(&dir);
-  std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+/// The pages of a PDF as pictures, drawn into `dir`.
+pub fn pdf_pages(pdf: &Path, dir: &Path, pages: Option<&[i64]>) -> Result<Vec<ImagePart>, String> {
+  std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
   let first = pages.map(|p| p.iter().copied().min().unwrap_or(1)).unwrap_or(1);
   let last = pages.map(|p| p.iter().copied().max().unwrap_or(0)).unwrap_or(0);
   let mut cmd = tokio::process::Command::new("pdftoppm");
@@ -462,20 +444,7 @@ pub fn pdf_pages(settings: &Settings, pdf: &Path, pages: Option<&[i64]>) -> Resu
   }
   cmd.arg(pdf).arg(dir.join("p"));
   run(&mut cmd).map_err(|e| format!("pdftoppm: {e}"))?;
-  let mut files: Vec<PathBuf> = std::fs::read_dir(&dir)
-    .map_err(|e| e.to_string())?
-    .filter_map(|e| e.ok().map(|e| e.path()))
-    .filter(|p| p.extension().and_then(|e| e.to_str()) == Some("png"))
-    .collect();
-  files.sort();
-  let mut parts = Vec::new();
-  for f in &files {
-    parts.push(ImagePart {
-      bytes: std::fs::read(f).map_err(|e| e.to_string())?,
-      media_type: "image/png".into(),
-    });
-  }
-  let _ = std::fs::remove_dir_all(&dir);
+  let parts = pictures(dir, "png", "image/png", usize::MAX)?;
   if parts.is_empty() {
     return Err("the PDF held no page".into());
   }

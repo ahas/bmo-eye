@@ -780,11 +780,8 @@ async fn a_watch_of_a_path_reads_a_copy_of_the_bytes_the_judgement_passed_and_op
   assert!(opened.contains("look-") && opened.contains(".video"), "{opened}");
   assert!(video.is_file(), "the caller's own file stays");
 
-  let left = std::fs::read_dir(looks.service.dir.join("work"))
-    .map(|dir| dir.flatten().any(|entry| entry.file_name().to_string_lossy().ends_with(".video")))
-    .unwrap_or(false);
-
-  assert!(!left, "the copy this service wrote is removed");
+  let left: Vec<_> = std::fs::read_dir(looks.service.dir.join("work")).unwrap().flatten().collect();
+  assert!(left.is_empty(), "the copy this service wrote is removed: {left:?}");
 }
 
 // A receiver answering a unit's key `key_status` and any other bearer the account's folders, and the bearers
