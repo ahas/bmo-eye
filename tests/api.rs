@@ -289,7 +289,7 @@ async fn a_body_that_does_not_read_answers_bad_request_with_a_code_and_an_error(
   let answer = reqwest::Client::new()
     .request(reqwest::Method::POST, format!("{base}/looks"))
     .header("content-type", "application/json")
-    .bearer_auth(&token)
+    .bearer_auth(token)
     .body(r#"{"mode": "see", "question": "what is shown?", "sources": [{"kind": "upload"}]}"#)
     .send()
     .await
@@ -310,7 +310,7 @@ async fn a_query_that_does_not_read_answers_bad_request_with_a_code_and_an_error
   let Service { base, token, .. } = &service;
   let answer = reqwest::Client::new()
     .request(reqwest::Method::GET, format!("{base}/looks?limit=not-a-number"))
-    .bearer_auth(&token)
+    .bearer_auth(token)
     .send()
     .await
     .unwrap();
@@ -377,19 +377,19 @@ async fn a_range_header_answers_206_with_that_span() {
   let client = service.client();
   let whole = marked(300);
   let upload = client.upload(whole.clone(), "image/png").await.unwrap();
-  let part = read_span(&base, &token, upload.id, "bytes=4-11").await;
+  let part = read_span(base, token, upload.id, "bytes=4-11").await;
   assert_eq!(part.status().as_u16(), 206, "{part:?}");
   assert!(carries(&part, "content-range", "bytes 4-11/300"), "{part:?}");
   assert!(carries(&part, "accept-ranges", "bytes"), "{part:?}");
   assert_eq!(part.bytes().await.unwrap().to_vec(), whole[4..12].to_vec());
-  let rest = read_span(&base, &token, upload.id, "bytes=290-").await;
+  let rest = read_span(base, token, upload.id, "bytes=290-").await;
   assert_eq!(rest.status().as_u16(), 206, "{rest:?}");
   assert!(carries(&rest, "content-range", "bytes 290-299/300"), "{rest:?}");
   assert_eq!(rest.bytes().await.unwrap().to_vec(), whole[290..].to_vec());
-  let past = read_span(&base, &token, upload.id, "bytes=1000-2000").await;
+  let past = read_span(base, token, upload.id, "bytes=1000-2000").await;
   assert_eq!(past.status().as_u16(), 200, "{past:?}");
   assert_eq!(past.bytes().await.unwrap().to_vec(), whole);
-  let unread = read_span(&base, &token, upload.id, "not-a-range").await;
+  let unread = read_span(base, token, upload.id, "not-a-range").await;
   assert_eq!(unread.status().as_u16(), 200, "{unread:?}");
   assert_eq!(unread.bytes().await.unwrap().to_vec(), whole);
 }
@@ -587,7 +587,7 @@ async fn a_store_that_cannot_be_read_refuses_a_look_with_the_wait() {
   let Service {
     base, token, dir, ..
   } = &service;
-  close_store(&dir);
+  close_store(dir);
   let client = service.client();
   let health = client.health().await.unwrap();
   assert!(!health.ready, "{health:?}");
@@ -597,7 +597,7 @@ async fn a_store_that_cannot_be_read_refuses_a_look_with_the_wait() {
   );
   let answer = reqwest::Client::new()
     .request(reqwest::Method::POST, format!("{base}/looks"))
-    .bearer_auth(&token)
+    .bearer_auth(token)
     .header("content-type", "application/json")
     .body(
       r#"{"mode": "see", "question": "what is shown?", "sources": [{"kind": "upload", "uploadId": 1}]}"#,
@@ -607,7 +607,7 @@ async fn a_store_that_cannot_be_read_refuses_a_look_with_the_wait() {
     .unwrap();
   assert!(carries(&answer, "retry-after", "5"), "{answer:?}");
   refused(answer, 503, "not-ready", "upload folder").await;
-  open_store(&dir);
+  open_store(dir);
 }
 
 #[tokio::test]
@@ -926,6 +926,7 @@ async fn an_agent_s_call_no_backend_answers_is_answered_with_the_picture_and_the
   let (answer, path) =
     tool_see(&service, serde_json::json!({"line": "chat", "reads": ["image", "pdf"]})).await;
   assert_eq!(answer["isError"], false, "{answer}");
+  assert_eq!(answer["structuredContent"]["state"], "done");
   assert_eq!(answer["structuredContent"]["backend"]["name"], "caller");
   let chain = answer["structuredContent"]["chain"].as_array().unwrap();
   assert_eq!(chain.last().unwrap()["state"], "handed-off");
