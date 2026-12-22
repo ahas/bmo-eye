@@ -366,12 +366,7 @@ fn max_tokens(mode: Mode, options: &Options) -> i64 {
   }
 }
 
-async fn answer(
-  rung: &Rung,
-  mode: Mode,
-  options: &Options,
-  material: &Material,
-) -> Result<Reply, String> {
+async fn answer(rung: &Rung, mode: Mode, options: &Options, material: &Material) -> Result<Reply, String> {
   // Each backend turns its thinking off through its own field; a model left thinking spends the token cap on
   // the thought and is cut before it answers.
   let (url, key_file, model, thinking_off) = match rung {
