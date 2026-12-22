@@ -1,4 +1,4 @@
-//! The routes `docs/api.md` states, and the work behind a look.
+//! The routes `docs/api.md` states.
 
 use std::ops::Bound;
 use std::sync::Arc;
@@ -9,7 +9,6 @@ use axum::response::sse::{Event, Sse};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
 use axum::{Json, Router};
-use bmo_eye_client::State as LookState;
 use bmo_eye_client::*;
 use futures_util::stream::Stream;
 use headers::{Header, Range};
@@ -17,12 +16,13 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 use sha2::Digest as _;
 
-use crate::admission::{Account, NAMESPACE, need_of};
-use crate::chain::{Chain, modes};
-use crate::config::{Settings, expand};
+use crate::admission::{Account, need_of};
+use crate::chain::modes;
+use crate::config::Settings;
 use crate::ground::Ground;
-use crate::media::{self, Material};
-use crate::store::{Outcome, Store};
+use crate::look::run_look;
+use crate::media;
+use crate::store::Store;
 
 #[derive(Clone)]
 pub struct App {
@@ -92,15 +92,22 @@ async fn auth(
   }
 }
 
+/// A call turned down: the status, and the code and sentence of the documented failure.
+struct Refusal(StatusCode, String, String);
+
+impl IntoResponse for Refusal {
+  fn into_response(self) -> Response {
+    let Refusal(status, code, error) = self;
+    (status, Json(Failure { code, error })).into_response()
+  }
+}
+
+fn refusal(status: StatusCode, code: &str, error: impl Into<String>) -> Refusal {
+  Refusal(status, code.into(), error.into())
+}
+
 pub fn failure(status: StatusCode, code: &str, error: impl Into<String>) -> Response {
-  (
-    status,
-    Json(Failure {
-      code: code.into(),
-      error: error.into(),
-    }),
-  )
-    .into_response()
+  refusal(status, code, error).into_response()
 }
 
 async fn no_route() -> Response {
@@ -214,33 +221,8 @@ async fn create_look(
     return not_ready(why);
   }
   let wait = q.wait_ms.unwrap_or(0).clamp(0, 600_000);
-  if body.question.trim().is_empty() {
-    return failure(StatusCode::BAD_REQUEST, "bad-request", "a look needs a question");
-  }
-  if body.question.chars().count() > QUESTION_CHARACTERS {
-    return failure(
-      StatusCode::BAD_REQUEST,
-      "bad-request",
-      format!("a look asks a question of at most {QUESTION_CHARACTERS} characters"),
-    );
-  }
-  if body.sources.is_empty() {
-    return failure(StatusCode::BAD_REQUEST, "bad-request", "a look needs at least one source");
-  }
-  let named = body.sources.len();
-  let word = body.mode.as_str();
-  let ceiling = body.mode.source_ceiling();
-  if named > ceiling {
-    return failure(
-      StatusCode::PAYLOAD_TOO_LARGE,
-      "too-large",
-      format!("the look names {named} sources and {word} takes at most {ceiling}"),
-    );
-  }
-  // Beside the source ceiling, the mode answers its own option shapes: a name it holds none of,
-  // or a value outside the shape the modes' table states, is refused (`docs/api.md`).
-  if let Some(why) = body.options.refusal_for(body.mode) {
-    return failure(StatusCode::BAD_REQUEST, "bad-request", why);
+  if let Err(refused) = asks_a_look(&body) {
+    return refused.into_response();
   }
   // A source that is a path opens only beneath the folders the receiver answers for the agent the look is made
   // for; a look naming no agent is asked of the receiver all the same and refused by its answer, so it reaches no
@@ -248,68 +230,21 @@ async fn create_look(
   let ground = if body.sources.iter().any(|s| matches!(s, SourceRef::Path { .. })) {
     match Ground::asked(body.agent.as_deref(), &app.settings).await {
       Ok(ground) => Some(ground),
-      Err(why) => return ground_failure(why),
+      Err(why) => return ground_failure(why).into_response(),
     }
   } else {
     None
   };
   // The sources are read once here, so a missing upload or an unreadable path is refused as a request.
-  let mut described = Vec::new();
-  for source in &body.sources {
-    match source {
-      SourceRef::Upload { upload_id } => {
-        let upload = match app.store.upload(*upload_id) {
-          Ok(u) => u,
-          Err(_) => return failure(StatusCode::NOT_FOUND, "not-found", format!("no upload {upload_id}")),
-        };
-        described.push(media::describe(source, upload.bytes, &upload.media_type));
-      }
-      SourceRef::Path { path } => {
-        let Some(ground) = &ground else {
-          return failure(StatusCode::FORBIDDEN, "ground-unknown", "no ground was read for a path source");
-        };
-        if !std::path::Path::new(path).is_absolute() {
-          return failure(
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "unsupported-source",
-            format!("{path}: a path source must be absolute"),
-          );
-        }
-        // The place the word resolves to is judged, recorded and later read, so the file judged is the file looked at.
-        let resolved = match ground.resolved(path) {
-          Ok(resolved) => resolved,
-          Err(why) => return ground_failure(why),
-        };
-        let size = match ground.measure(&resolved) {
-          Ok(size) => size as i64,
-          Err(why) => return ground_failure(why),
-        };
-        let media = media::media_type_of(&resolved).unwrap_or("application/octet-stream");
-        if let Err(why) = fits(body.mode, media) {
-          return failure(
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "unsupported-source",
-            format!("{resolved}: {why}"),
-          );
-        }
-        described.push(media::describe(&SourceRef::Path { path: resolved }, size, media));
-      }
-      SourceRef::Url { url } if !url.starts_with("https://") => {
-        return failure(
-          StatusCode::UNPROCESSABLE_ENTITY,
-          "unsupported-source",
-          format!("{url}: an address must be https"),
-        );
-      }
-      SourceRef::Url { url } => {
-        described.push(media::describe(
-          source,
-          0,
-          media::media_type_of(url).unwrap_or("application/octet-stream"),
-        ));
-      }
-    }
-  }
+  let described = body
+    .sources
+    .iter()
+    .map(|source| described(&app.store, ground.as_ref(), body.mode, source))
+    .collect::<Result<Vec<Source>, Refusal>>();
+  let described = match described {
+    Ok(described) => described,
+    Err(refused) => return refused.into_response(),
+  };
   let subject = ground.as_ref().and_then(Ground::subject).map(str::to_owned);
   let look = match app.store.create_look(body, &described, subject.as_deref()) {
     Ok(l) => l,
@@ -325,7 +260,7 @@ async fn create_look(
   let started = std::time::Instant::now();
   loop {
     match app.store.look(id) {
-      Ok(l) if l.state == "done" || l.state == "failed" || l.state == "stopped" => {
+      Ok(l) if !l.is_open() => {
         return (StatusCode::CREATED, Json(l)).into_response();
       }
       Ok(_) if started.elapsed().as_millis() as i64 >= wait => {
@@ -337,14 +272,91 @@ async fn create_look(
   }
 }
 
+/// Whether a body asks a look the mode can take, before any source is read.
+fn asks_a_look(body: &NewLook) -> Result<(), Refusal> {
+  if body.question.trim().is_empty() {
+    return Err(refusal(StatusCode::BAD_REQUEST, "bad-request", "a look needs a question"));
+  }
+  if body.question.chars().count() > QUESTION_CHARACTERS {
+    return Err(refusal(
+      StatusCode::BAD_REQUEST,
+      "bad-request",
+      format!("a look asks a question of at most {QUESTION_CHARACTERS} characters"),
+    ));
+  }
+  if body.sources.is_empty() {
+    return Err(refusal(StatusCode::BAD_REQUEST, "bad-request", "a look needs at least one source"));
+  }
+  let named = body.sources.len();
+  let word = body.mode.as_str();
+  let ceiling = body.mode.source_ceiling();
+  if named > ceiling {
+    return Err(refusal(
+      StatusCode::PAYLOAD_TOO_LARGE,
+      "too-large",
+      format!("the look names {named} sources and {word} takes at most {ceiling}"),
+    ));
+  }
+  // Beside the source ceiling, the mode answers its own option shapes: a name it holds none of,
+  // or a value outside the shape the modes' table states, is refused (`docs/api.md`).
+  if let Some(why) = body.options.refusal_for(body.mode) {
+    return Err(refusal(StatusCode::BAD_REQUEST, "bad-request", why));
+  }
+  Ok(())
+}
+
+/// One source as the look records it, refused where it is not there or the mode cannot take it.
+fn described(
+  store: &Store,
+  ground: Option<&Ground>,
+  mode: Mode,
+  source: &SourceRef,
+) -> Result<Source, Refusal> {
+  let unsupported = |why: String| refusal(StatusCode::UNPROCESSABLE_ENTITY, "unsupported-source", why);
+  match source {
+    SourceRef::Upload { upload_id } => {
+      let upload = store
+        .upload(*upload_id)
+        .map_err(|_| refusal(StatusCode::NOT_FOUND, "not-found", format!("no upload {upload_id}")))?;
+      Ok(media::describe(source, upload.bytes, &upload.media_type))
+    }
+    SourceRef::Path { path } => {
+      let Some(ground) = ground else {
+        return Err(refusal(
+          StatusCode::FORBIDDEN,
+          "ground-unknown",
+          "no ground was read for a path source",
+        ));
+      };
+      if !std::path::Path::new(path).is_absolute() {
+        return Err(unsupported(format!("{path}: a path source must be absolute")));
+      }
+      // The place the word resolves to is judged, recorded and later read, so the file judged is the file looked at.
+      let resolved = ground.resolved(path).map_err(ground_failure)?;
+      let size = ground.measure(&resolved).map_err(ground_failure)? as i64;
+      let media = media::media_type_of(&resolved).unwrap_or("application/octet-stream");
+      fits(mode, media).map_err(|why| unsupported(format!("{resolved}: {why}")))?;
+      Ok(media::describe(&SourceRef::Path { path: resolved }, size, media))
+    }
+    SourceRef::Url { url } if !url.starts_with("https://") => {
+      Err(unsupported(format!("{url}: an address must be https")))
+    }
+    SourceRef::Url { url } => Ok(media::describe(
+      source,
+      0,
+      media::media_type_of(url).unwrap_or("application/octet-stream"),
+    )),
+  }
+}
+
 /// The refusal of a call whose ground cannot be read or does not reach the path it names: the receiver's refusal and
 /// the one sentence for a path beyond the ground are `forbidden`, any other why is a source the mode cannot take.
-fn ground_failure(why: String) -> Response {
+fn ground_failure(why: String) -> Refusal {
   match why.split_once(": ") {
     Some((code @ ("ground-unknown" | "path-outside"), sentence)) => {
-      failure(StatusCode::FORBIDDEN, code, sentence)
+      refusal(StatusCode::FORBIDDEN, code, sentence)
     }
-    _ => failure(StatusCode::UNPROCESSABLE_ENTITY, "unsupported-source", why),
+    _ => refusal(StatusCode::UNPROCESSABLE_ENTITY, "unsupported-source", why),
   }
 }
 
@@ -381,10 +393,17 @@ async fn list_looks(
   }
 }
 
+/// The number a path segment names; a segment that is none answers no route.
+fn id_of(word: &str, named: &str) -> Result<i64, Refusal> {
+  word
+    .parse()
+    .map_err(|_| refusal(StatusCode::NOT_FOUND, "no-route", format!("{word} is not {named} id")))
+}
+
 async fn get_look(State(app): State<Arc<App>>, Path(word): Path<String>) -> Response {
-  let id = match word.parse::<i64>() {
+  let id = match id_of(&word, "a look") {
     Ok(id) => id,
-    Err(_) => return failure(StatusCode::NOT_FOUND, "no-route", format!("{word} is not a look id")),
+    Err(refused) => return refused.into_response(),
   };
   match app.store.look(id) {
     Ok(l) => Json(l).into_response(),
@@ -393,14 +412,14 @@ async fn get_look(State(app): State<Arc<App>>, Path(word): Path<String>) -> Resp
 }
 
 async fn delete_look(State(app): State<Arc<App>>, Path(word): Path<String>) -> Response {
-  let id = match word.parse::<i64>() {
+  let id = match id_of(&word, "a look") {
     Ok(id) => id,
-    Err(_) => return failure(StatusCode::NOT_FOUND, "no-route", format!("{word} is not a look id")),
+    Err(refused) => return refused.into_response(),
   };
   match app.store.look(id) {
     Err(_) => failure(StatusCode::NOT_FOUND, "not-found", format!("no look {id}")),
     Ok(l) => {
-      if (l.state == "queued" || l.state == "running") && matches!(app.store.stop(id), Ok(true)) {
+      if l.is_open() && matches!(app.store.stop(id), Ok(true)) {
         let _ = app.store.event("look.stopped", &serde_json::json!({"id": id}));
       }
       StatusCode::NO_CONTENT.into_response()
@@ -473,9 +492,9 @@ async fn upload_content(
   headers: HeaderMap,
   Path(word): Path<String>,
 ) -> Response {
-  let id = match word.parse::<i64>() {
+  let id = match id_of(&word, "an upload") {
     Ok(id) => id,
-    Err(_) => return failure(StatusCode::NOT_FOUND, "no-route", format!("{word} is not an upload id")),
+    Err(refused) => return refused.into_response(),
   };
   match app.store.upload_bytes(id) {
     Ok(bytes) => {
@@ -506,9 +525,9 @@ async fn upload_content(
 }
 
 async fn delete_upload(State(app): State<Arc<App>>, Path(word): Path<String>) -> Response {
-  let id = match word.parse::<i64>() {
+  let id = match id_of(&word, "an upload") {
     Ok(id) => id,
-    Err(_) => return failure(StatusCode::NOT_FOUND, "no-route", format!("{word} is not an upload id")),
+    Err(refused) => return refused.into_response(),
   };
   match app.store.upload(id) {
     Err(_) => failure(StatusCode::NOT_FOUND, "not-found", format!("no upload {id}")),
@@ -570,196 +589,3 @@ where
 }
 
 use futures_util::StreamExt as _;
-
-/// The work behind one look: the sources, the frames and speech, then the chain.
-pub async fn run_look(app: Arc<App>, id: i64, ground: Option<Ground>) {
-  let look = match app.store.look(id) {
-    Ok(l) => l,
-    Err(_) => return,
-  };
-  if look.state == "stopped" {
-    return;
-  }
-  let _ = app.store.set_running(id);
-  let _ = app.store.event("look.running", &serde_json::json!({"id": id}));
-  let mode = Mode::parse(&look.mode).unwrap_or(Mode::See);
-  let outcome = prepare_and_answer(&app, &look, mode, ground.as_ref()).await;
-  let state = if outcome.error.is_none() { LookState::Done } else { LookState::Failed };
-  if let Err(e) = app.store.finish(id, state, &outcome) {
-    let failed = Outcome {
-      error: Some(e),
-      ..outcome
-    };
-    let _ = app.store.finish(id, LookState::Failed, &failed);
-    let _ = app.store.event("look.failed", &serde_json::json!({"id": id}));
-    return;
-  }
-  let _ = app.store.event(
-    if state == LookState::Done { "look.done" } else { "look.failed" },
-    &serde_json::json!({"id": id, "backend": outcome.backend.map(|b| b.name)}),
-  );
-}
-
-async fn prepare_and_answer(app: &Arc<App>, look: &Look, mode: Mode, ground: Option<&Ground>) -> Outcome {
-  let settings = &app.settings;
-  let key = settings.identity_key(NAMESPACE);
-  let question = crate::english::question(&settings.gate, key.as_deref(), &look.question, look.id).await;
-  let mut images = Vec::new();
-  let mut material = Material {
-    text: question.clone(),
-    ..Material::default()
-  };
-  let mut video: Option<std::path::PathBuf> = None;
-  for (i, source) in look.sources.iter().enumerate() {
-    let (bytes, media, path) = match media::read_source(settings, &app.store, source, ground).await {
-      Ok(v) => v,
-      Err(e) => {
-        return Outcome {
-          error: Some(e),
-          ..Outcome::default()
-        };
-      }
-    };
-    match mode {
-      Mode::Watch => {
-        // The video is always a copy this service wrote or fetched in its work folder, so ffprobe and ffmpeg
-        // never open a path the caller named.
-        video = match path {
-          Some(p) => Some(p),
-          None => {
-            let p = expand(&settings.media.work_dir).join(format!("look-{}-{i}.video", look.id));
-            let written = p.parent().map(|dir| std::fs::create_dir_all(dir).is_ok()).unwrap_or(false)
-              && std::fs::write(&p, &bytes).is_ok();
-            if written { Some(p) } else { None }
-          }
-        };
-      }
-      _ => {
-        if media == "application/pdf" {
-          let p = expand(&settings.media.work_dir).join(format!("look-{}-{i}.pdf", look.id));
-          if let Some(dir) = p.parent() {
-            let _ = std::fs::create_dir_all(dir);
-          }
-          if let Err(e) = std::fs::write(&p, &bytes) {
-            return Outcome {
-              error: Some(e.to_string()),
-              ..Outcome::default()
-            };
-          }
-          match media::pdf_pages(settings, &p, look.options.pages.as_deref()) {
-            Ok(mut parts) => images.append(&mut parts),
-            Err(e) => {
-              return Outcome {
-                error: Some(e),
-                ..Outcome::default()
-              };
-            }
-          }
-        } else {
-          images.push(media::ImagePart {
-            bytes,
-            media_type: media,
-          });
-        }
-      }
-    }
-  }
-  if mode == Mode::Watch {
-    let Some(path) = video else {
-      return Outcome {
-        error: Some("the video could not be read".into()),
-        ..Outcome::default()
-      };
-    };
-    let (frames, fps) = match media::frames(
-      settings,
-      &path,
-      look.options.max_frames,
-      look.options.fps,
-      look.options.start_s,
-      look.options.end_s,
-    ) {
-      Ok(v) => v,
-      Err(e) => {
-        return Outcome {
-          error: Some(format!("the frames: {e}")),
-          ..Outcome::default()
-        };
-      }
-    };
-    if frames.is_empty() {
-      return Outcome {
-        error: Some("no frame was taken from the video".into()),
-        ..Outcome::default()
-      };
-    }
-    material.duration_s = media::probe_duration(settings, &path).ok();
-    material.frames = Some(Frames {
-      count: frames.len() as i64,
-      fps,
-      tokens_per_frame: None,
-    });
-    images = frames;
-    if look.options.speech {
-      match media::audio(settings, &path) {
-        Ok(wav) => {
-          let heard = media::speech(settings, &wav, &look.options.language).await;
-          let _ = std::fs::remove_file(&wav);
-          match heard {
-            Ok(s) => {
-              material.text = format!("{question}\n\n[Speech transcript]\n{}", s.text);
-              material.speech = Some(s);
-            }
-            Err(e) => {
-              eprintln!("bmo-eye: the speech of look {}: {e}", look.id);
-              material.text = format!("{question}\n\n[The speech could not be transcribed: {e}]");
-            }
-          }
-        }
-        Err(e) => {
-          eprintln!("bmo-eye: the audio of look {}: {e}", look.id);
-          material.text = format!("{question}\n\n[The speech could not be transcribed: {e}]");
-        }
-      }
-    }
-    let _ = std::fs::remove_file(&path);
-  }
-  if mode == Mode::Read && images.len() > 1 {
-    // A document is asked page by page, so `pages` carries each page's own answer.
-    let chain = Chain::for_options(settings, &look.options);
-    let mut collected = Vec::new();
-    let mut first: Option<Outcome> = None;
-    for (i, image) in images.into_iter().enumerate() {
-      let one = Material {
-        text: question.clone(),
-        images: vec![image],
-        ..Material::default()
-      };
-      let outcome = chain.walk(settings, mode, &look.options, &one).await;
-      match &outcome.answer {
-        Some(a) => collected.push(Page {
-          page: i as i64 + 1,
-          text: a.text.clone(),
-          truncated: a.truncated,
-        }),
-        None => {
-          if first.is_none() {
-            first = Some(outcome);
-          }
-          break;
-        }
-      }
-      if first.is_none() {
-        first = Some(outcome);
-      }
-    }
-    let mut outcome = first.unwrap_or_default();
-    if !collected.is_empty() {
-      outcome.pages = Some(collected);
-    }
-    return outcome;
-  }
-  material.images = images;
-  let chain = Chain::for_options(settings, &look.options);
-  chain.walk(settings, mode, &look.options, &material).await
-}

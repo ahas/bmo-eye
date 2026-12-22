@@ -278,6 +278,13 @@ pub struct Look {
   pub ended_at: Option<i64>,
 }
 
+impl Look {
+  /// Whether the look still stands queued or running.
+  pub fn is_open(&self) -> bool {
+    self.state == State::Queued.as_str() || self.state == State::Running.as_str()
+  }
+}
+
 /// A page of looks.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct LookPage {

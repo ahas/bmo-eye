@@ -372,7 +372,7 @@ async fn show(client: EyeClient, new: NewLook, wait: i64, json: bool) -> Result<
   let mut look = client.create(&new, wait * 1000).await?;
   // Any wait but none waits for the look's end, however long its backend takes.
   if wait > 0 {
-    while look.state == "queued" || look.state == "running" {
+    while look.is_open() {
       tokio::time::sleep(std::time::Duration::from_millis(500)).await;
       look = client.look(look.id).await?;
     }

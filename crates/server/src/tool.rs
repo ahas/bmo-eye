@@ -201,7 +201,7 @@ fn asked_options(mode: Mode, args: &Value, session: &Value) -> NewOptions {
 /// The look created and read until it has ended: the entry is unbounded, so the call waits however long it runs.
 async fn ended(client: &EyeClient, new: &NewLook) -> Result<Look, String> {
   let mut look = client.create(new, HOLD_MS).await.map_err(|e| e.to_string())?;
-  while look.state == "queued" || look.state == "running" {
+  while look.is_open() {
     tokio::time::sleep(POLL).await;
     look = client.look(look.id).await.map_err(|e| e.to_string())?;
   }
