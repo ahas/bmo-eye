@@ -106,10 +106,10 @@ token when it refuses that key with 401 or 403; with no key, under the token.
 - **What the unit's own text is:** the modes' default questions, and the label over a video's transcript, are
   English.
 
-## The card
+## What this set does not do
 
-**The vision unit is not a card occupant.** It takes no turn, loads no weights and holds nothing on any
-card.
-
-The card master holds no placement for it, the repository has no declaration file, and the card rules do
-not name `eye`.
+- **Precise OCR of a hard page.** A folded, handwritten or low-resolution page is read worse than a clean
+  scan, and how much worse is the model the vision service serves.
+- **A long video at a high frame rate.** `maxFrames` bounds the frames one look sends, so a minute of video
+  is answered from a handful of frames, not sixty.
+- **Speech through the vision service.** It reads pictures and text only; the speech is the speech node's CPU.

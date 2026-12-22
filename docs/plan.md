@@ -37,6 +37,12 @@ Each entry names its source where the call is made, and a source of this machine
 ground of the account the call acts for before any look is asked (`docs/api.md`, 「What a caller asks」); a
 handed-off look's picture is opened by that same ground, and no path is opened twice by two hands.
 
+A run whose session record says its model reads the mode's material asks `eye/see` and `eye/read` for the
+hand-off, and a look no backend answers comes back to it as its material, the question and every rung's
+reason, so the agent looks itself; a call from a shell or a schedule, one from a run on a text-only model,
+and every `eye/watch` call, answers such a look as an error (`docs/api.md`, 「Handing the input to the
+caller」).
+
 The deployment places the binary, the manifest and the schemas with the tool host once the service answers
 (`bmo pocket put . --service bmo-eye --allow room.tools`), so the entries stand from the flip onward and an
 agent reaches them by name where its line shows them and with `bmo use eye/see` where it does not. Each entry
@@ -65,11 +71,6 @@ One binary, `bmo-eye`, a Rust workspace at this repository's root.
 - **The video path** is ffmpeg on the service's machine for frames and audio, and the speech node's CPU whisper, reached
   through the jake hub's control API, for the speech. Neither touches a card.
 - **The hosted backends** are called by the service itself: OpenRouter with the key the data root holds.
-
-**Acceptance:** every route of `docs/api.md` answers its documented codes, and the three modes answer a look
-end to end on real inputs with the backend and the time recorded. Both are met: a screenshot, a photo of a
-receipt, a document scan and a one-minute video each answered by the `vision` rung, and `cargo test` green over
-the routes.
 
 ## The command
 
