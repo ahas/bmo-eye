@@ -37,7 +37,7 @@ impl Scratch {
     // before its record does: every test here names its agent by its record, so none is left standing.
     static CLEAN: std::sync::Once = std::sync::Once::new();
     // SAFETY: done once, before any test of this file reads the variable.
-    CLEAN.call_once(|| unsafe { std::env::remove_var("BMO_TURN_AGENT") });
+    CLEAN.call_once(|| unsafe { std::env::remove_var("BMO_RUN_AGENT") });
 
     let folder = support::Scratch::new(name);
     let root = folder.to_path_buf();
@@ -136,7 +136,7 @@ fn turn(agent: Option<&str>) -> Value {
   json!({
     "holderName": "tester",
     "ownerAccount": ACCOUNT.to_string(),
-    "variables": agent.map(|name| json!({ "BMO_TURN_AGENT": name })).unwrap_or_default(),
+    "variables": agent.map(|name| json!({ "BMO_RUN_AGENT": name })).unwrap_or_default(),
   })
 }
 
@@ -223,7 +223,7 @@ async fn a_resident_programs_turn_is_read_off_the_run_its_place_names() {
   let mut resident = turn(None);
   resident["labels"] = json!({ "place": word(&place) });
 
-  std::fs::write(place.join("run.json"), json!({ "env": { "BMO_TURN_AGENT": "agent-a" } }).to_string())
+  std::fs::write(place.join("run.json"), json!({ "env": { "BMO_RUN_AGENT": "agent-a" } }).to_string())
     .unwrap();
   let ground = Ground::of(Some(&resident), &scratch.settings()).await.unwrap();
 
@@ -235,7 +235,7 @@ async fn a_resident_programs_turn_is_read_off_the_run_its_place_names() {
   // answers none.
   std::fs::write(
     place.join("run.json"),
-    json!({ "person": true, "env": { "BMO_TURN_AGENT": "agent-a" } }).to_string(),
+    json!({ "person": true, "env": { "BMO_RUN_AGENT": "agent-a" } }).to_string(),
   )
   .unwrap();
   let person = Ground::of(Some(&resident), &scratch.settings())
@@ -451,7 +451,7 @@ async fn every_kind_of_hand_reaches_the_folders_the_receiver_answers_for_it_and_
   assert!(format!("{other:?}").contains("user:70"), "{other:?}");
 
   // An organisation unit's agent reaches the unit's folders, answered under the unit's subject.
-  let unit = Ground::of(Some(&json!({ "variables": { "BMO_TURN_AGENT": "unit-agent" } })), &settings)
+  let unit = Ground::of(Some(&json!({ "variables": { "BMO_RUN_AGENT": "unit-agent" } })), &settings)
     .await
     .unwrap();
 
