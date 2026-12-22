@@ -55,10 +55,6 @@ impl Store {
     })
   }
 
-  pub fn root(&self) -> &Path {
-    &self.root
-  }
-
   fn lock(&self) -> std::sync::MutexGuard<'_, Connection> {
     self.conn.lock().unwrap_or_else(|e| e.into_inner())
   }

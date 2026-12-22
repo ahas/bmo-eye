@@ -170,7 +170,7 @@ async fn tool_bearers(key_status: StatusCode) -> Vec<String> {
   let serving =
     tokio::spawn(async move { axum::serve(listener, Router::new().route("/health", route)).await });
   let settings = Settings::parse(&format!(
-    "listen = {listen:?}\nroot = {eye:?}\ntoken_file = \"unread\"\n[hosted.openrouter]\nenabled = false\n[hosted.gemini]\nenabled = false\n",
+    "listen = {listen:?}\nroot = {eye:?}\ntoken_file = \"unread\"\n[hosted.openrouter]\nenabled = false\n",
     listen = base.trim_start_matches("http://"),
     eye = root.join("eye").to_string_lossy(),
   ))

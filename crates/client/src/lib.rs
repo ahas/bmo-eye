@@ -636,11 +636,6 @@ impl EyeClient {
     self.call(self.req(reqwest::Method::GET, &format!("/looks?limit={limit}"))).await
   }
 
-  pub async fn stop(&self, id: i64) -> Result<(), String> {
-    let r = self.sent(self.req(reqwest::Method::DELETE, &format!("/looks/{id}"))).await?;
-    if r.status().is_success() { Ok(()) } else { Err(r.text().await.unwrap_or_default()) }
-  }
-
   pub async fn upload(&self, bytes: Vec<u8>, media_type: &str) -> Result<Upload, String> {
     self
       .call(
@@ -650,14 +645,6 @@ impl EyeClient {
           .body(bytes),
       )
       .await
-  }
-
-  pub async fn upload_bytes(&self, id: i64) -> Result<Vec<u8>, String> {
-    let r = self.sent(self.req(reqwest::Method::GET, &format!("/uploads/{id}/content"))).await?;
-    if !r.status().is_success() {
-      return Err(r.text().await.unwrap_or_default());
-    }
-    r.bytes().await.map(|b| b.to_vec()).map_err(|e| e.to_string())
   }
 
   async fn call<T: serde::de::DeserializeOwned>(&self, r: reqwest::RequestBuilder) -> Result<T, String> {

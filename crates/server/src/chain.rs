@@ -10,7 +10,6 @@ use crate::store::Outcome;
 
 /// Why a hosted rung switched on asks nothing: the settings name no model for it.
 const OPENROUTER_UNNAMED: &str = "no OpenRouter model is named (hosted.openrouter.model)";
-const GEMINI_UNNAMED: &str = "no Gemini model is named (hosted.gemini.model)";
 
 const OPENROUTER_OFF: &str = "OpenRouter is switched off in the settings (hosted.openrouter.enabled)";
 const VISION_UNNAMED: &str = "no vision service is named in the settings";
@@ -27,10 +26,6 @@ pub enum Rung {
     address: String,
     model: Option<String>,
     key_file: String,
-  },
-  Gemini {
-    model: Option<String>,
-    key_file: Option<String>,
   },
   Caller,
 }
@@ -52,7 +47,6 @@ impl Rung {
     match self {
       Rung::Vision { .. } => "vision",
       Rung::OpenRouter { .. } => "openrouter",
-      Rung::Gemini { .. } => "gemini",
       Rung::Caller => "caller",
     }
   }
@@ -60,7 +54,7 @@ impl Rung {
   pub fn model(&self) -> Option<String> {
     match self {
       Rung::Vision { model, .. } => Some(model.clone()),
-      Rung::OpenRouter { model, .. } | Rung::Gemini { model, .. } => model.clone(),
+      Rung::OpenRouter { model, .. } => model.clone(),
       Rung::Caller => None,
     }
   }
@@ -82,7 +76,7 @@ pub struct Chain {
 
 impl Chain {
   /// The chain of a look: the one backend its options name, else the settings' order; the caller last.
-  pub fn for_mode(settings: &Settings, mode: Mode, options: &Options) -> Chain {
+  pub fn for_options(settings: &Settings, options: &Options) -> Chain {
     let openrouter = |model: Option<String>| Rung::OpenRouter {
       address: settings.hosted.openrouter.address.clone(),
       model: model.or_else(|| settings.hosted.openrouter.model.clone()),
@@ -101,12 +95,6 @@ impl Chain {
         if settings.hosted.openrouter.enabled {
           rungs.push(openrouter(None));
         }
-        if mode == Mode::Watch && settings.hosted.gemini.enabled {
-          rungs.push(Rung::Gemini {
-            model: settings.hosted.gemini.model.clone(),
-            key_file: settings.hosted.gemini.key_file.clone(),
-          });
-        }
         rungs
       }
     };
@@ -121,7 +109,6 @@ impl Chain {
     mode: Mode,
     options: &Options,
     material: &Material,
-    source_kinds: &[String],
   ) -> Result<(), String> {
     match rung {
       Rung::Vision { key_file, .. } => {
@@ -145,19 +132,6 @@ impl Chain {
         match std::fs::read_to_string(&path) {
           Ok(k) if !k.trim().is_empty() => Ok(()),
           _ => Err(format!("no OpenRouter key stands at {}", path.display())),
-        }
-      }
-      Rung::Gemini { key_file, model } => {
-        if mode != Mode::Watch {
-          return Err("Gemini takes video only in this chain".into());
-        }
-        if source_kinds.iter().any(|k| k == "path") {
-          return Err("a hosted API cannot reach a path on this machine".into());
-        }
-        match key_file {
-          Some(f) if expand(f).exists() && model.is_some() => Ok(()),
-          Some(f) if expand(f).exists() => Err(GEMINI_UNNAMED.into()),
-          _ => Err("no Gemini key is configured".into()),
         }
       }
       Rung::Caller => {
@@ -185,7 +159,6 @@ impl Chain {
     mode: Mode,
     options: &Options,
     material: &Material,
-    source_kinds: &[String],
   ) -> Outcome {
     let mut chain: Vec<ChainEntry> = Vec::new();
     // A look naming the vision service where the settings name none says so, as a rung that was not asked.
@@ -209,7 +182,7 @@ impl Chain {
         reason: None,
         ms: 0,
       };
-      if let Err(why) = Chain::takes(settings, rung, mode, options, material, source_kinds) {
+      if let Err(why) = Chain::takes(settings, rung, mode, options, material) {
         entry.state = "skipped".into();
         entry.reason = Some(why);
         entry.ms = started.elapsed().as_millis() as i64;
@@ -231,7 +204,7 @@ impl Chain {
             ..Outcome::default()
           };
         }
-        _ => match answer(settings, rung, mode, options, material)
+        _ => match answer(rung, mode, options, material)
           .await
           .and_then(|reply| shaped(reply, &options.format))
         {
@@ -298,7 +271,7 @@ fn answered(
     }),
     speech: material.speech.clone(),
     frames: material.frames.clone(),
-    pages: material.pages.clone(),
+    pages: None,
     usage: Usage {
       prompt_tokens: reply.prompt_tokens,
       output_tokens: reply.output_tokens,
@@ -394,7 +367,6 @@ fn max_tokens(mode: Mode, options: &Options) -> i64 {
 }
 
 async fn answer(
-  _settings: &Settings,
   rung: &Rung,
   mode: Mode,
   options: &Options,
@@ -423,7 +395,6 @@ async fn answer(
       model.as_ref().ok_or(OPENROUTER_UNNAMED)?,
       ("reasoning", serde_json::json!({"enabled": false})),
     ),
-    Rung::Gemini { .. } => return Err("the Gemini rung is not built".into()),
     Rung::Caller => return Err("the caller rung answers nothing".into()),
   };
   let key = std::fs::read_to_string(expand(key_file))
@@ -506,7 +477,7 @@ fn whole_answer(value: &serde_json::Value, cap: i64) -> Result<(String, Option<S
 pub async fn modes(settings: &Settings) -> Vec<ModeInfo> {
   let mut out = Vec::new();
   for mode in [Mode::See, Mode::Read, Mode::Watch] {
-    let chain = Chain::for_mode(settings, mode, &Options::default());
+    let chain = Chain::for_options(settings, &Options::default());
     let mut rungs = Vec::new();
     for rung in &chain.rungs {
       let (state, reason) = match rung {
@@ -551,13 +522,6 @@ pub async fn modes(settings: &Settings) -> Vec<ModeInfo> {
             Err(_) => ("unconfigured".to_string(), Some(format!("no key stands at {}", path.display()))),
           }
         }
-        Rung::Gemini { key_file, model } => match key_file {
-          Some(f) if expand(f).exists() && model.is_none() => {
-            ("unconfigured".to_string(), Some(GEMINI_UNNAMED.to_string()))
-          }
-          Some(f) if expand(f).exists() => ("ready".to_string(), None),
-          _ => ("unconfigured".to_string(), Some("no Gemini key is configured".to_string())),
-        },
         Rung::Caller => ("ready".to_string(), None),
       };
       rungs.push(ChainRung {

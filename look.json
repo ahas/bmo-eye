@@ -36,7 +36,7 @@
         "additionalProperties": false,
         "required": ["backend", "state", "ms"],
         "properties": {
-          "backend": { "type": "string", "enum": ["vision", "openrouter", "gemini", "caller"] },
+          "backend": { "type": "string", "enum": ["vision", "openrouter", "caller"] },
           "model": { "type": ["string", "null"] },
           "state": { "type": "string", "enum": ["answered", "failed", "skipped", "handed-off"] },
           "reason": { "type": ["string", "null"] },
@@ -51,7 +51,7 @@
       "additionalProperties": false,
       "required": ["name"],
       "properties": {
-        "name": { "type": "string", "enum": ["vision", "openrouter", "gemini", "caller"] },
+        "name": { "type": "string", "enum": ["vision", "openrouter", "caller"] },
         "model": { "type": ["string", "null"] }
       }
     },

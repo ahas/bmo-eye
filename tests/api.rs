@@ -81,7 +81,7 @@ fn chat(content: &str, finish_reason: &str) -> Reply {
 /// The settings of a service whose store stands in `dir`, every other key at its default.
 fn settings_at(dir: &std::path::Path) -> Settings {
   Settings::parse(&format!(
-    "listen = \"127.0.0.1:0\"\nroot = {root:?}\ntoken_file = {token:?}\n[hosted.openrouter]\nenabled = false\n[hosted.gemini]\nenabled = false\n",
+    "listen = \"127.0.0.1:0\"\nroot = {root:?}\ntoken_file = {token:?}\n[hosted.openrouter]\nenabled = false\n",
     root = dir.to_string_lossy(),
     token = dir.join("token").to_string_lossy(),
   ))
@@ -188,7 +188,6 @@ async fn service_built(
     }
     None => None,
   };
-  settings.hosted.gemini.enabled = false;
   settings.speech.enabled = false;
   if let Some(address) = gate {
     let token = dir.join("gate.token");
@@ -583,7 +582,7 @@ async fn an_option_out_of_its_shape_answers_bad_request() {
   let body = r#"{"mode": "read", "question": "what is written?", "sources": [{"kind": "path", "path": "/p"}], "options": {"maxTokens": 8193}}"#;
   refused(take_in(&base, &token, body).await, 400, "bad-request", "maxTokens").await;
   for (options, word) in [
-    (r#"{"backend": "gemini"}"#, "backend is vision or openrouter"),
+    (r#"{"backend": "elsewhere"}"#, "backend is vision or openrouter"),
     (r#"{"model": ""}"#, "model is an OpenRouter model id"),
     (r#"{"model": "qwen/a model"}"#, "model is an OpenRouter model id"),
     (r#"{"backend": "vision", "model": "qwen/qwen3.7-flash"}"#, "set in the settings"),

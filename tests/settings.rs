@@ -3,7 +3,7 @@
 
 use eye_server::config::Settings;
 
-const BACKENDS_OFF: &str = "[hosted.openrouter]\nenabled = false\n[hosted.gemini]\nenabled = false\n";
+const BACKENDS_OFF: &str = "[hosted.openrouter]\nenabled = false\n";
 
 #[test]
 fn reads_the_top_level_and_gate_token_files_as_snake_case() {

@@ -31,10 +31,7 @@ serde = { version = "1.0.219", features = ["derive"] }
 serde_json = "1.0.138"
 sha2 = "0.10.9"
 tokio = { version = "1.53.3", features = ["fs", "io-std", "io-util", "macros", "net", "process", "rt", "rt-multi-thread", "signal", "sync", "test-util", "time"] }
-tokio-stream = "0.1.17"
 toml = { version = "0.8.23", default-features = false, features = ["parse"] }
-tower = { version = "0.5.2", default-features = false, features = ["util"] }
-tower-http = { version = "0.6.6", default-features = false, features = ["fs"] }
 url = "2.5.4"
 
 [profile.dev]

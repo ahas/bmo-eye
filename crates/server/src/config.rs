@@ -38,8 +38,6 @@ pub struct Vision {
 pub struct Hosted {
   #[serde(default)]
   pub openrouter: OpenRouter,
-  #[serde(default)]
-  pub gemini: Gemini,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -75,28 +73,6 @@ impl Default for OpenRouter {
       enabled: true,
       address: default_openrouter_address(),
       key_file: default_openrouter_key(),
-      model: None,
-    }
-  }
-}
-
-#[derive(Debug, Clone, Deserialize)]
-pub struct Gemini {
-  #[serde(default = "yes")]
-  pub enabled: bool,
-  #[serde(default)]
-  pub key_file: Option<String>,
-  /// The model a video is asked of. None is named by default: a Gemini rung given a key but no model stops the
-  /// start (`Settings::load`).
-  #[serde(default)]
-  pub model: Option<String>,
-}
-
-impl Default for Gemini {
-  fn default() -> Self {
-    Gemini {
-      enabled: true,
-      key_file: None,
       model: None,
     }
   }
@@ -273,12 +249,6 @@ impl Settings {
         "hosted.openrouter.model is not set; name the model, or set hosted.openrouter.enabled = false"
           .into(),
       );
-    }
-    if self.hosted.gemini.enabled
-      && self.hosted.gemini.key_file.is_some()
-      && self.hosted.gemini.model.is_none()
-    {
-      return Err("hosted.gemini.model is not set while hosted.gemini.key_file is; name the model".into());
     }
     Ok(())
   }

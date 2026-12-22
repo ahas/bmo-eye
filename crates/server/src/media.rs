@@ -26,7 +26,6 @@ pub struct Material {
   pub images: Vec<ImagePart>,
   pub frames: Option<Frames>,
   pub speech: Option<Speech>,
-  pub pages: Option<Vec<Page>>,
 }
 
 pub fn media_type_of(path: &str) -> Option<&'static str> {

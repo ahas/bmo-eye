@@ -399,14 +399,12 @@ async fn delete_look(State(app): State<Arc<App>>, Path(word): Path<String>) -> R
   };
   match app.store.look(id) {
     Err(_) => failure(StatusCode::NOT_FOUND, "not-found", format!("no look {id}")),
-    Ok(l) if l.state == "queued" || l.state == "running" => match app.store.stop(id) {
-      Ok(true) => {
+    Ok(l) => {
+      if (l.state == "queued" || l.state == "running") && matches!(app.store.stop(id), Ok(true)) {
         let _ = app.store.event("look.stopped", &serde_json::json!({"id": id}));
-        StatusCode::NO_CONTENT.into_response()
       }
-      _ => StatusCode::NO_CONTENT.into_response(),
-    },
-    Ok(_) => StatusCode::NO_CONTENT.into_response(),
+      StatusCode::NO_CONTENT.into_response()
+    }
   }
 }
 
@@ -606,28 +604,12 @@ async fn prepare_and_answer(app: &Arc<App>, look: &Look, mode: Mode, ground: Opt
   let settings = &app.settings;
   let key = settings.identity_key(NAMESPACE);
   let question = crate::english::question(&settings.gate, key.as_deref(), &look.question, look.id).await;
-  let _registered: Vec<SourceRef> = look
-    .sources
-    .iter()
-    .map(|s| match s.kind.as_str() {
-      "upload" => SourceRef::Upload {
-        upload_id: s.upload_id.unwrap_or(0),
-      },
-      "url" => SourceRef::Url {
-        url: s.url.clone().unwrap_or_default(),
-      },
-      _ => SourceRef::Path {
-        path: s.path.clone().unwrap_or_default(),
-      },
-    })
-    .collect();
-  let kinds: Vec<String> = look.sources.iter().map(|s| s.kind.clone()).collect();
   let mut images = Vec::new();
   let mut material = Material {
     text: question.clone(),
     ..Material::default()
   };
-  let mut video: Option<(std::path::PathBuf, bool)> = None;
+  let mut video: Option<std::path::PathBuf> = None;
   for (i, source) in look.sources.iter().enumerate() {
     let (bytes, media, path) = match media::read_source(settings, &app.store, source, ground).await {
       Ok(v) => v,
@@ -643,12 +625,12 @@ async fn prepare_and_answer(app: &Arc<App>, look: &Look, mode: Mode, ground: Opt
         // The video is always a copy this service wrote or fetched in its work folder, so ffprobe and ffmpeg
         // never open a path the caller named.
         video = match path {
-          Some(p) => Some((p, true)),
+          Some(p) => Some(p),
           None => {
             let p = expand(&settings.media.work_dir).join(format!("look-{}-{i}.video", look.id));
             let written = p.parent().map(|dir| std::fs::create_dir_all(dir).is_ok()).unwrap_or(false)
               && std::fs::write(&p, &bytes).is_ok();
-            if written { Some((p, true)) } else { None }
+            if written { Some(p) } else { None }
           }
         };
       }
@@ -682,9 +664,8 @@ async fn prepare_and_answer(app: &Arc<App>, look: &Look, mode: Mode, ground: Opt
       }
     }
   }
-  let _pages: Option<Vec<Page>> = None;
   if mode == Mode::Watch {
-    let Some((path, ours)) = video else {
+    let Some(path) = video else {
       return Outcome {
         error: Some("the video could not be read".into()),
         ..Outcome::default()
@@ -741,14 +722,11 @@ async fn prepare_and_answer(app: &Arc<App>, look: &Look, mode: Mode, ground: Opt
         }
       }
     }
-    if ours {
-      let _ = std::fs::remove_file(&path);
-    }
+    let _ = std::fs::remove_file(&path);
   }
-  material.images = images.clone();
   if mode == Mode::Read && images.len() > 1 {
     // A document is asked page by page, so `pages` carries each page's own answer.
-    let chain = Chain::for_mode(settings, mode, &look.options);
+    let chain = Chain::for_options(settings, &look.options);
     let mut collected = Vec::new();
     let mut first: Option<Outcome> = None;
     for (i, image) in images.into_iter().enumerate() {
@@ -757,7 +735,7 @@ async fn prepare_and_answer(app: &Arc<App>, look: &Look, mode: Mode, ground: Opt
         images: vec![image],
         ..Material::default()
       };
-      let outcome = chain.walk(settings, mode, &look.options, &one, &kinds).await;
+      let outcome = chain.walk(settings, mode, &look.options, &one).await;
       match &outcome.answer {
         Some(a) => collected.push(Page {
           page: i as i64 + 1,
@@ -776,11 +754,12 @@ async fn prepare_and_answer(app: &Arc<App>, look: &Look, mode: Mode, ground: Opt
       }
     }
     let mut outcome = first.unwrap_or_default();
-    if collected.len() == look.sources.len().max(1) || !collected.is_empty() {
+    if !collected.is_empty() {
       outcome.pages = Some(collected);
     }
     return outcome;
   }
-  let chain = Chain::for_mode(settings, mode, &look.options);
-  chain.walk(settings, mode, &look.options, &material, &kinds).await
+  material.images = images;
+  let chain = Chain::for_options(settings, &look.options);
+  chain.walk(settings, mode, &look.options, &material).await
 }

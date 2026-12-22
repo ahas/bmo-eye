@@ -176,7 +176,7 @@ async fn main() -> ExitCode {
   match cli.step {
     Step::Nouns => {
       // The unit's own noun, and the eye group's three verbs as the platform's first-class commands
-      // (docs/plan.md, 「The noun」).
+      // (docs/plan.md, 「The command」).
       for noun in ["eye", "see", "read", "watch"] {
         println!("{noun}\t");
       }
