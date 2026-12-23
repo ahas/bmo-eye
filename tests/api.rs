@@ -1142,7 +1142,7 @@ async fn judging(address: &str) -> (String, String, Scratch) {
     .unwrap();
   let settings = settings_at(&dir);
   let account = Account::of(&settings).unwrap().expect("an account service is named");
-  account.declare_in_background();
+  account.declare_in_background("http://127.0.0.1:0".to_owned());
   let token = "test-token".to_string();
   let router = app(App {
     store: Store::open(&dir).unwrap(),
@@ -1172,7 +1172,8 @@ fn every_line_stands_inside_the_units_namespace_with_a_subject_the_account_servi
   assert!(!lines.is_empty());
   let mut seen = Vec::new();
   for line in &lines {
-    assert!(line.object.starts_with("eye/"), "{} is outside the namespace", line.object);
+    let asked = line.subject == "service:eye";
+    assert!(asked || line.object.starts_with("eye/"), "{} is outside the namespace", line.object);
     assert!(!line.why.trim().is_empty() && line.why.is_ascii(), "{} has no English why", line.object);
     assert!(
       ["owner", "editor", "viewer", "member", "admin", "act_for"].contains(&line.relation.as_str()),
@@ -1188,7 +1189,9 @@ fn every_line_stands_inside_the_units_namespace_with_a_subject_the_account_servi
     }
     let subject = line.subject.as_str();
     assert!(
-      subject.starts_with("service:") || ["public:anyone", "user:*", "system:root"].contains(&subject),
+      subject.starts_with("service:")
+        || subject.starts_with("common/looks:")
+        || ["public:anyone", "user:*", "system:root"].contains(&subject),
       "{subject} is no subject a unit may declare"
     );
     let triple = (subject, line.relation.as_str(), line.object.as_str());

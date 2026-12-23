@@ -3,6 +3,7 @@
 //! (`docs/api.md`, `docs/modes.md`, `docs/plan.md`).
 
 pub mod admission;
+pub mod attach;
 pub mod chain;
 pub mod config;
 pub mod english;

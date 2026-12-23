@@ -25,3 +25,44 @@ why = "Paint puts a drawing up to be looked at."
 # no relation: the chains and the events are read by the unit's own command under its own token, and no other unit calls them.
 # no relation: the bmo-eye verbs read the unit's token file of the data root, a file only the account that runs the unit reads.
 # no relation: the unit's standing line in every agent's brain is declared by the brain's holder verb at deploy, the brain's own.
+
+# What this unit asks of others: the core's rights and the slots it calls, each given once its owner opens it
+# (bmo-app-sdk's `docs/attach.md`, 「Rights a service asks」).
+
+[[relation]]
+subject = "service:eye"
+relation = "member"
+object = "web/account-service:root"
+why = "eye calls the account service under its own key"
+
+[[relation]]
+subject = "service:eye"
+relation = "viewer"
+object = "receiver/person:*"
+why = "The eye reads whose folders the agent a look names may open."
+
+[[relation]]
+subject = "service:eye"
+relation = "editor"
+object = "brain/declaration:*"
+why = "The eye unit declares and withdraws its own standing set in every agent's brain; a key stands for its own unit's set alone."
+
+[[relation]]
+subject = "service:eye"
+relation = "editor"
+object = "gate/translation:*"
+why = "The eye has a question in another script put into English before a model looks."
+
+# The facets of the slots this unit fills, opened to request.
+
+[[relation]]
+subject = "common/looks:look"
+relation = "editor"
+object = "eye/look:*"
+why = "a unit that asks has a picture looked at"
+
+[[relation]]
+subject = "common/looks:upload"
+relation = "editor"
+object = "eye/upload:*"
+why = "a unit that asks uploads the file to be looked at"

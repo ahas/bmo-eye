@@ -15,6 +15,7 @@ test = false
 axum.workspace = true
 base64.workspace = true
 # The road this unit answers on beside its port, and the road its gate call takes.
+bmo-app-attach.workspace = true
 bmo-app-transport = { workspace = true, features = ["serve"] }
 bmo-chain.workspace = true
 bmo-eye-client = { path = "../client" }

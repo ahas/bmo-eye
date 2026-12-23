@@ -47,3 +47,18 @@ output = "look.json"
 hints = { read_only = true, open_world = true }
 capabilities = ["room.tools"]
 unbounded = true
+
+# What the run lines take of this tool (bmo-pocket's `docs/api.md`, 「`[[line]]`」).
+[[line]]
+name = "chat"
+capabilities = ["room.tools"]
+
+[[line]]
+name = "search"
+shown = ["eye/see"]
+capabilities = ["room.tools"]
+
+[[line]]
+name = "browse"
+shown = ["eye/see"]
+capabilities = ["room.tools"]

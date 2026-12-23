@@ -228,7 +228,11 @@ async fn serve(settings: Option<PathBuf>) -> Result<(), String> {
   }
   eprintln!("bmo-eye: serving on http://{listen}");
   if let Some(account) = &account {
-    account.declare_in_background();
+    let mut address = listener.local_addr().map_err(|e| format!("{listen}: {e}"))?;
+    if address.ip().is_unspecified() {
+      address.set_ip(std::net::Ipv4Addr::LOCALHOST.into());
+    }
+    account.declare_in_background(format!("http://{address}"));
   }
   // Both roads answer this router: the address configured, and the machine's socket beside its port.
   bmo_app_transport::serving(listener, app)
