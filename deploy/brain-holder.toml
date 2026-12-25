@@ -5,5 +5,6 @@ held_by = "eye"
 [[memory]]
 key = "eye.when"
 type = "tip"
-recall_condition = "a picture, a scanned or PDF page, or a video to look at, read or answer a question about"
 text = "Look at a picture with eye/see, read a scan or PDF page with eye/read, and a video or YouTube link with eye/watch."
+situations = ["a picture, a scanned or PDF page, or a video to look at, read or answer a question about"]
+always = true
