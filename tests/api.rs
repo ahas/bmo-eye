@@ -1125,7 +1125,7 @@ fn a_store_of_an_earlier_shape_gains_the_subject_column_and_keeps_its_looks_read
 
 const KEYS: [(&str, &str); 4] = [
   ("key-agency", "agency"),
-  ("key-paint", "paint"),
+  ("key-asking", "asking"),
   ("key-other", "agent-a"),
   ("key-eye", "eye"),
 ];
@@ -1215,18 +1215,18 @@ async fn a_declared_units_key_reaches_what_its_lines_give_and_no_other_route() {
     .collect();
   assert_eq!(declared.lines, own);
 
-  for key in ["key-agency", "key-paint"] {
+  for key in ["key-agency", "key-asking"] {
     assert_eq!(asked(&base, Method::GET, "/looks", Some(key)).await.0, 200, "{key}");
     for path in ["/health", "/modes", "/events"] {
       assert_eq!(asked(&base, Method::GET, path, Some(key)).await.0, 403, "{key} {path}");
     }
   }
-  let (status, upload) = asked(&base, Method::POST, "/uploads", Some("key-paint")).await;
+  let (status, upload) = asked(&base, Method::POST, "/uploads", Some("key-asking")).await;
   assert_eq!(status, 201, "{upload}");
   let kept = format!("/uploads/{}", upload["id"]);
   let content = format!("{kept}/content");
-  assert_eq!(asked(&base, Method::GET, &content, Some("key-paint")).await.0, 200);
-  assert_eq!(asked(&base, Method::DELETE, &kept, Some("key-paint")).await.0, 204);
+  assert_eq!(asked(&base, Method::GET, &content, Some("key-asking")).await.0, 200);
+  assert_eq!(asked(&base, Method::DELETE, &kept, Some("key-asking")).await.0, 204);
   assert_eq!(asked(&base, Method::POST, "/uploads", Some("key-agency")).await.0, 403);
   for key in ["key-other", "key-unknown"] {
     let (status, said) = asked(&base, Method::GET, "/looks", Some(key)).await;

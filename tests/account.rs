@@ -65,6 +65,13 @@ async fn declare(
   Json(json!({}))
 }
 
+// The facets of the slot one of the test's units asks for, as its own file would.
+const ASKED: (&str, [&str; 2]) = ("asking", ["common/looks:look", "common/looks:upload"]);
+
+fn asks(caller: &str, opened: &Value) -> bool {
+  caller == ASKED.0 && ASKED.1.iter().any(|facet| opened == facet)
+}
+
 async fn check(
   State(standing): State<Arc<Standing>>,
   headers: HeaderMap,
@@ -88,7 +95,7 @@ async fn check(
   let kind = object.rsplit_once(':').map(|(kind, _)| format!("{kind}:*")).unwrap_or_default();
   let holds = standing.declared.borrow().as_ref().is_some_and(|declared| {
     declared.lines.iter().any(|line| {
-      line["subject"] == format!("service:{caller}")
+      (line["subject"] == format!("service:{caller}") || asks(caller, &line["subject"]))
         && rank(line["relation"].as_str().unwrap_or_default()) >= rank(&relation)
         && (line["object"] == object || line["object"] == kind)
     })
