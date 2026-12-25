@@ -17,6 +17,8 @@ base64 = "0.22.1"
 # The road between units of one machine: the socket beside a port.
 bmo-app-attach = { path = "../../base/app-sdk/crates/attach" }
 bmo-app-transport = { path = "../../base/app-sdk/crates/transport" }
+# The stand-in account service the tests share.
+bmo-app-testing = { path = "../../base/app-sdk/crates/testing" }
 # The account service's client: the unit's relations declared, and whom a key belongs to.
 bmo-chain = { path = "../../base/chat/chain" }
 clap = { version = "4.5.40", features = ["derive", "env"] }
@@ -74,6 +76,7 @@ path = "src/lib.rs"
 [dev-dependencies]
 axum.workspace = true
 base64.workspace = true
+bmo-app-testing.workspace = true
 # The road a same-machine call takes: the socket beside the port of the address it is given.
 bmo-app-transport.workspace = true
 bmo-eye-client = { path = "crates/client" }

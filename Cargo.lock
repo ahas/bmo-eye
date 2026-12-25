@@ -186,6 +186,7 @@ dependencies = [
  "reqwest",
  "serde",
  "tokio",
+ "toml 0.9.12+spec-1.1.0",
 ]
 
 [[package]]
@@ -195,6 +196,16 @@ dependencies = [
  "serde",
  "serde_json",
  "toml 0.9.12+spec-1.1.0",
+]
+
+[[package]]
+name = "bmo-app-testing"
+version = "0.0.0"
+dependencies = [
+ "axum",
+ "bmo-app-transport",
+ "serde_json",
+ "tokio",
 ]
 
 [[package]]
@@ -476,6 +487,7 @@ version = "0.0.0"
 dependencies = [
  "axum",
  "base64 0.22.1",
+ "bmo-app-testing",
  "bmo-app-transport",
  "bmo-eye-client",
  "eye-server",

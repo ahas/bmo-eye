@@ -152,30 +152,18 @@ impl Account {
   /// Whether the unit behind `key` holds what is needed, asked under this unit's own key too, and once more on
   /// the token alone where the account service refuses that key.
   pub async fn holds(&self, key: &str, need: Need) -> Result<bool, String> {
-    let chain = self.chain();
-    let asked = match identity_key(&self.data_root, NAMESPACE) {
-      Ok(own) => {
-        let keyed = chain.clone().keyed(own);
-        match keyed.check_caller(key, need.relation, need.object, None).await {
-          Err(why) if refused(&why) => {
-            if !self.refused_said.swap(true, Ordering::Relaxed) {
-              eprintln!("bmo-eye: the account service refused the key; asked again on its token alone");
-            }
-            chain.check_caller(key, need.relation, need.object, None).await
-          }
-          answered => answered,
-        }
-      }
-      Err(_) => chain.check_caller(key, need.relation, need.object, None).await,
+    let chain = match identity_key(&self.data_root, NAMESPACE) {
+      Ok(own) => self.chain().keyed(own),
+      Err(_) => self.chain(),
     };
 
-    asked.map(|verdict| verdict.holds)
+    chain
+      .check_caller_retried(key, need.relation, need.object, None, || {
+        if !self.refused_said.swap(true, Ordering::Relaxed) {
+          eprintln!("bmo-eye: the account service refused the key; asked again on its token alone");
+        }
+      })
+      .await
+      .map(|verdict| verdict.holds)
   }
-}
-
-// Whether the chain's client says the account service refused the call's credentials.
-fn refused(why: &str) -> bool {
-  ["401", "403"]
-    .iter()
-    .any(|status| why.starts_with(&format!("the account service answered {status} ")))
 }

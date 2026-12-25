@@ -1,6 +1,7 @@
 //! The routes `docs/api.md` states, answered against stand-in backends: a look walks its chain, records what
 //! every rung did, and answers from the first that does.
 
+use bmo_app_testing::Account as StandInAccount;
 use std::sync::{Arc, Mutex};
 
 use axum::routing::{get, post};
@@ -242,6 +243,14 @@ pub(crate) fn png() -> Vec<u8> {
     0x82,
   ];
   ONE.to_vec()
+}
+
+// The facets of the slot one of the test's units asks for, as its own file would.
+const ASKED: (&str, [&str; 2]) = ("asking", ["common/looks:look", "common/looks:upload"]);
+
+/// The stand-in account service, the asking unit holding what is opened to every asker of the facets it asks.
+async fn account_service(keys: &[(&str, &str)]) -> StandInAccount {
+  StandInAccount::stand_also(keys, |caller, opened| caller == ASKED.0 && ASKED.1.contains(&opened)).await
 }
 
 #[tokio::test]
@@ -1203,7 +1212,7 @@ fn every_line_stands_inside_the_units_namespace_with_a_subject_the_account_servi
 #[tokio::test]
 async fn a_declared_units_key_reaches_what_its_lines_give_and_no_other_route() {
   use reqwest::Method;
-  let account = crate::account::Account::stand(&KEYS).await;
+  let account = account_service(&KEYS).await;
   let (base, token, _scratch) = judging(&account.address).await;
   let declared = account.declaration().await;
 
@@ -1254,14 +1263,14 @@ async fn an_account_service_that_does_not_answer_admits_no_key_and_the_token_sti
 
 #[tokio::test]
 async fn the_units_refused_key_is_left_off_once_and_no_other_answer_is_asked_again() {
-  let account = crate::account::Account::stand(&KEYS).await;
+  let account = account_service(&KEYS).await;
   let (base, _, _scratch) = judging(&account.address).await;
   account.declaration().await;
-  let keyed = crate::account::Check {
+  let keyed = bmo_app_testing::Check {
     key: "key-agency".to_owned(),
     asker: Some("key-eye".to_owned()),
   };
-  let plain = crate::account::Check {
+  let plain = bmo_app_testing::Check {
     asker: None,
     ..keyed.clone()
   };

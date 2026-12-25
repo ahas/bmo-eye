@@ -13,8 +13,8 @@ Archive documents and reports for the owner are written in Korean; the documents
 - `docs/openapi.json` is generated from the types the routes take and answer, and the suite holds the kept
   document to them: a change to a route or a body writes it again with
   `cargo run -p eye-server --example openapi > docs/openapi.json`.
-- No `bmo-*` dependency but the base libraries `bmo-app-attach`, `bmo-app-transport` and `bmo-chain`, the account service's
-  client. Another unit is reached over HTTP on the road the transport gives it: the unit's socket where one
+- No `bmo-*` dependency but the base libraries `bmo-app-attach`, `bmo-app-transport`, `bmo-app-testing` (the tests
+  alone) and `bmo-chain`, the account service's client. Another unit is reached over HTTP on the road the transport gives it: the unit's socket where one
   answers beside its port on this machine, its address everywhere else. The vision service, the hosted
   backends and the jake hub are not units and keep their addresses. The testbed's `dependencies` check fails on
   any other `bmo-*` dependency.
