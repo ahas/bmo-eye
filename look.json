@@ -45,6 +45,10 @@
       }
     },
     "labels": { "type": "object", "additionalProperties": { "type": "string" } },
+    "subject": {
+      "type": ["string", "null"],
+      "description": "The relation subject (user:<account> or unit:<unit>) the receiver answered the look's folders for, where a source of it is a path."
+    },
     "backend": {
       "type": ["object", "null"],
       "description": "The backend that answered: the chain's rung and its model.",

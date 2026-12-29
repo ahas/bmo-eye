@@ -915,23 +915,91 @@ async fn tool_see(service: &Service, labels: Value) -> (Value, String) {
 
 /// `tool_see` with the arguments of `more` named beside the path and the question.
 async fn tool_see_asking(service: &Service, more: Value, labels: Value) -> (Value, String) {
-  let picture = service.dir.join("picture.png");
-  std::fs::write(&picture, png()).unwrap();
-  let path = std::fs::canonicalize(&picture).unwrap().to_string_lossy().to_string();
+  let path = picture(service);
   let mut arguments = serde_json::json!({"path": path, "question": "who is shown?"});
   arguments.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+  (tool_call(service, "eye/see", arguments, labels).await, path)
+}
+
+/// The path of a picture written into the service's folder.
+fn picture(service: &Service) -> String {
+  let picture = service.dir.join("picture.png");
+  std::fs::write(&picture, png()).unwrap();
+  std::fs::canonicalize(&picture).unwrap().to_string_lossy().to_string()
+}
+
+/// One call of the tool host's to `entry` with `arguments`, under a session record whose labels are `labels`.
+async fn tool_call(service: &Service, entry: &str, arguments: Value, labels: Value) -> Value {
   let call = serde_json::json!({
     "protocol": 1,
     "kind": "call",
-    "entry": "eye/see",
+    "entry": entry,
     "arguments": arguments,
     "session": {"holderName": "tester", "labels": labels, "variables": {"BMO_RUN_AGENT": "tester-agent"}},
   });
   let client = EyeClient::new(&service.base).with_token(&service.token);
-  // The picture stands in the service's own folder, which is the ground the call is judged by: no hand keeps
+  // The source stands in the service's own folder, which is the ground the call is judged by: no hand keeps
   // the machine whole, and the ground here is the one folder the call's source stands in.
   let ground = eye_server::ground::Ground::own(vec![service.dir.clone()]);
-  (eye_server::tool::answer(&call, &client, Some(&ground)).await, path)
+  eye_server::tool::answer(&call, &client, Some(&ground)).await
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn every_tool_answer_is_one_the_output_schema_accepts() {
+  let kept: Value = serde_json::from_str(include_str!("../look.json")).unwrap();
+  let schema = jsonschema::validator_for(&kept).unwrap();
+  let answering = service_running(counting(), "/usr/bin/ffmpeg").await;
+  let (handing, _) = service_vision(chat("", "stop")).await;
+  let clip = answering.dir.join("clip.mp4");
+  crate::ground::make_clip(&clip);
+  let clip = std::fs::canonicalize(&clip).unwrap().to_string_lossy().to_string();
+  let shell = serde_json::json!({"line": "shell"});
+  let chat_line = serde_json::json!({"line": "chat", "reads": ["image", "pdf"]});
+  let question = "who is shown?";
+
+  let answers = [
+    (
+      "see",
+      "vision",
+      tool_see(&answering, shell.clone()).await.0,
+    ),
+    ("see", "caller", tool_see(&handing, chat_line).await.0),
+    (
+      "read",
+      "vision",
+      tool_call(
+        &answering,
+        "eye/read",
+        serde_json::json!({"path": picture(&answering)}),
+        shell.clone(),
+      )
+      .await,
+    ),
+    (
+      "watch",
+      "vision",
+      tool_call(
+        &answering,
+        "eye/watch",
+        serde_json::json!({"path": clip, "question": question}),
+        shell,
+      )
+      .await,
+    ),
+  ];
+
+  for (mode, backend, answer) in answers {
+    assert_eq!(answer["isError"], false, "{answer}");
+    let look = &answer["structuredContent"];
+    assert_eq!(look["mode"], mode, "{answer}");
+    assert_eq!(look["backend"]["name"], backend, "{answer}");
+    assert_eq!(look["subject"], "user:1", "{answer}");
+    let refused: Vec<String> = schema
+      .iter_errors(look)
+      .map(|error| format!("{}: {error}", error.instance_path()))
+      .collect();
+    assert!(refused.is_empty(), "eye/{mode} by {backend}: {refused:?}");
+  }
 }
 
 #[tokio::test]

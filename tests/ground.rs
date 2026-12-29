@@ -738,13 +738,8 @@ fn recording_programs(name: &str) -> (support::Scratch, PathBuf) {
   (bin, log)
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn a_watch_of_a_path_reads_a_copy_of_the_bytes_the_judgement_passed_and_opens_no_path_by_name() {
-  let (bin, log) = recording_programs("watch-copy");
-  let looks = looks_by(Some(bin.join("ffmpeg").to_str().unwrap())).await;
-  let client = looks.client();
-  let video = looks.service.dir.join("a/clip.mp4");
-
+/// A one-second video written to `video`.
+pub(crate) fn make_clip(video: &std::path::Path) {
   let made = std::process::Command::new("/usr/bin/ffmpeg")
     .args([
       "-v",
@@ -756,11 +751,21 @@ async fn a_watch_of_a_path_reads_a_copy_of_the_bytes_the_judgement_passed_and_op
       "-pix_fmt",
       "yuv420p",
     ])
-    .arg(&video)
+    .arg(video)
     .status()
     .unwrap();
 
   assert!(made.success());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_watch_of_a_path_reads_a_copy_of_the_bytes_the_judgement_passed_and_opens_no_path_by_name() {
+  let (bin, log) = recording_programs("watch-copy");
+  let looks = looks_by(Some(bin.join("ffmpeg").to_str().unwrap())).await;
+  let client = looks.client();
+  let video = looks.service.dir.join("a/clip.mp4");
+
+  make_clip(&video);
 
   let mut look = looks.path(Some("agent-a"), word(&video));
 
