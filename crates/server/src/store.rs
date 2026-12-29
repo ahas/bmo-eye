@@ -21,7 +21,8 @@ fn now_ms() -> i64 {
 
 /// The columns `read_look` reads, in its order.
 const LOOK_COLUMNS: &str = "id, mode, state, question, sources, options, backend, chain, answer, speech, \
-                            frames, pages, usage, error, labels, created_at, started_at, ended_at, subject";
+                            frames, pages, usage, error, labels, created_at, started_at, ended_at, subject, \
+                            speech_failed";
 
 /// A value as its column keeps it, none where there is none.
 fn column<T: serde::Serialize>(value: Option<&T>) -> Result<Option<String>, String> {
@@ -40,7 +41,8 @@ impl Store {
            question text not null, sources text not null, options text not null,
            backend text, chain text not null, answer text, speech text, frames text, pages text,
            usage text not null, error text, labels text not null,
-           created_at integer not null, started_at integer, ended_at integer, subject text);
+           created_at integer not null, started_at integer, ended_at integer, subject text,
+           speech_failed integer not null default 0);
          create table if not exists uploads (
            id integer primary key autoincrement, media_type text not null, bytes integer not null,
            sha256 text not null, created_at integer not null);
@@ -48,15 +50,17 @@ impl Store {
            id integer primary key autoincrement, kind text not null, at integer not null, data text not null);",
       )
       .map_err(|e| e.to_string())?;
-    // A store made before a look kept its subject gets the column here.
-    let kept_subject = conn
-      .prepare("select 1 from pragma_table_info('looks') where name = 'subject'")
-      .and_then(|mut found| found.exists([]))
-      .map_err(|e| e.to_string())?;
-    if !kept_subject {
-      conn
-        .execute("alter table looks add column subject text", [])
+    // A store made before a look kept one of these gets its column here.
+    for (name, kind) in [("subject", "text"), ("speech_failed", "integer not null default 0")] {
+      let kept = conn
+        .prepare("select 1 from pragma_table_info('looks') where name = ?1")
+        .and_then(|mut found| found.exists([name]))
         .map_err(|e| e.to_string())?;
+      if !kept {
+        conn
+          .execute(&format!("alter table looks add column {name} {kind}"), [])
+          .map_err(|e| e.to_string())?;
+      }
     }
     Ok(Store {
       conn: Arc::new(Mutex::new(conn)),
@@ -150,7 +154,8 @@ impl Store {
     conn
       .execute(
         "update looks set state = ?2, backend = ?3, chain = ?4, answer = ?5, speech = ?6, frames = ?7,
-                pages = ?8, usage = ?9, error = ?10, ended_at = ?11 where id = ?1",
+                pages = ?8, usage = ?9, error = ?10, ended_at = ?11,
+                speech_failed = ?12 where id = ?1",
         params![
           id,
           state.as_str(),
@@ -162,7 +167,8 @@ impl Store {
           pages,
           usage,
           outcome.error,
-          now_ms()
+          now_ms(),
+          outcome.speech_failed
         ],
       )
       .map_err(|e| e.to_string())?;
@@ -310,6 +316,7 @@ pub struct Outcome {
   pub chain: Vec<ChainEntry>,
   pub answer: Option<Answer>,
   pub speech: Option<Speech>,
+  pub speech_failed: bool,
   pub frames: Option<Frames>,
   pub pages: Option<Vec<Page>>,
   pub usage: Usage,
@@ -338,5 +345,6 @@ fn read_look(r: &rusqlite::Row<'_>) -> rusqlite::Result<Look> {
     started_at: r.get(16)?,
     ended_at: r.get(17)?,
     subject: r.get(18)?,
+    speech_failed: r.get(19)?,
   })
 }

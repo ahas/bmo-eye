@@ -23,6 +23,10 @@ const PICTURE_TYPES: [&str; 4] = ["image/png", "image/jpeg", "image/gif", "image
 /// The largest picture an answer carries: one whose base64 fits in the 5 MB a model's API takes for one picture.
 const PICTURE_CEILING: u64 = 5 * 1024 * 1024 / 4 * 3;
 
+/// Said beside an answer whose video's speech could not be transcribed.
+pub const SPEECH_FAILED: &str =
+  "The speech of this video could not be transcribed, so the answer was written from its picture alone.";
+
 /// Whether a source word is an address the server fetches — an `https` or `http` address, or a video page —
 /// rather than a path on this machine. A word that is an address opens no folder, so a call naming only
 /// addresses is answered with no ground of the caller's and asks the receiver nothing.
@@ -217,7 +221,11 @@ fn ended_answer(ground: Option<&Ground>, look: &Look) -> Value {
   let content = if look.backend.as_ref().is_some_and(|b| b.name == "caller") {
     material(ground, look)
   } else {
-    vec![json!({"type": "text", "text": answer_text(look)})]
+    let mut pieces = vec![json!({"type": "text", "text": answer_text(look)})];
+    if look.speech_failed {
+      pieces.push(json!({"type": "text", "text": SPEECH_FAILED}));
+    }
+    pieces
   };
   json!({"content": content, "isError": false, "structuredContent": look})
 }

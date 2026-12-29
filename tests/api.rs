@@ -104,7 +104,7 @@ pub(crate) async fn service_vision(reply: Reply) -> (Service, Received) {
 /// to the one named.
 pub(crate) async fn service_running(reply: Reply, ffmpeg: &str) -> Service {
   let (address, _) = stand_in(reply).await;
-  service_built(Some(address), None, None, Some(ffmpeg)).await
+  service_built(Some(address), None, None, Some(ffmpeg), None).await
 }
 
 /// A service whose vision service stands at an address nothing answers on, for as long as the socket is held.
@@ -115,22 +115,24 @@ async fn service_with_vision_nobody_answers() -> (Service, tokio::net::TcpSocket
 
 /// A service with no backend set up at all: the settings name no vision service and no OpenRouter.
 async fn service_without_backends() -> Service {
-  service_built(None, None, None, None).await
+  service_built(None, None, None, None, None).await
 }
 
 /// A service over the vision service standing at `address` (`None` where the settings name
 /// no `[vision]` section), so a test can stand one up itself and still share the rest of the harness.
 async fn service_on(vision: Option<String>, openrouter: Option<Reply>, gate: Option<String>) -> Service {
-  service_built(vision, openrouter, gate, None).await
+  service_built(vision, openrouter, gate, None, None).await
 }
 
 /// A service over the settings as given: the vision service at `address`, a stand-in OpenRouter where one
-/// is given, the gate at `gate`, and the ffmpeg program the look runs set to the one named.
+/// is given, the gate at `gate`, the ffmpeg program the look runs set to the one named, and speech read through
+/// the hub at `hub`, turned off where none is given.
 async fn service_built(
   vision: Option<String>,
   openrouter: Option<Reply>,
   gate: Option<String>,
   ffmpeg: Option<&str>,
+  hub: Option<String>,
 ) -> Service {
   // The service's folder stands beside an env folder naming a stand-in receiver, which is where a call reads it:
   // it answers every agent the folder the service stands in and a call naming none as the real one does.
@@ -179,7 +181,16 @@ async fn service_built(
     }
     None => None,
   };
-  settings.speech.enabled = false;
+  settings.speech.enabled = hub.is_some();
+  if let Some(hub) = hub {
+    let env = dir.join("hub.env");
+    std::fs::write(&env, "JAKE_CONTROL_TOKEN=hub-token\n").unwrap();
+    settings.speech.agent = "node".into();
+    settings.speech.hub = hub;
+    settings.speech.hub_env = env.to_string_lossy().to_string();
+    // The console's upload: a program that carries nothing and ends well.
+    settings.speech.bun = "/usr/bin/true".into();
+  }
   if let Some(address) = gate {
     let token = dir.join("gate.token");
     std::fs::write(&token, "gate-token").unwrap();
@@ -1157,8 +1168,8 @@ fn a_starting_server_closes_the_looks_a_stopped_one_left_open() {
 }
 
 #[test]
-fn a_store_of_an_earlier_shape_gains_the_subject_column_and_keeps_its_looks_readable() {
-  // A store made before a look kept its subject, holding a look recorded while a backend still named its node.
+fn a_store_of_an_earlier_shape_gains_the_newer_columns_and_keeps_its_looks_readable() {
+  // A store made before a look kept its subject or its speech failure, holding a look recorded while a backend still named its node.
   let dir = Scratch::new("old-store");
   rusqlite::Connection::open(dir.join("eye.db"))
     .unwrap()
@@ -1179,6 +1190,7 @@ fn a_store_of_an_earlier_shape_gains_the_subject_column_and_keeps_its_looks_read
   let store = Store::open(&dir).unwrap();
   let look = store.look(1).unwrap();
   assert_eq!(look.subject, None);
+  assert!(!look.speech_failed);
   assert_eq!(look.backend.as_ref().unwrap().name, "local");
   assert_eq!(look.chain[0].backend, "local");
   assert_eq!(look.chain[0].state, "answered");
@@ -1339,4 +1351,108 @@ async fn the_units_refused_key_is_left_off_once_and_no_other_answer_is_asked_aga
     assert_eq!(asked(&base, reqwest::Method::GET, "/looks", Some("key-agency")).await.0, 200);
     assert_eq!(account.checks(), [keyed.clone(), plain.clone()], "{refusal}");
   }
+}
+
+const SAID: &str = "the meeting starts at nine";
+const HUB_ERROR: &str = "hub-broke-marker";
+const WATCHED: &str = "what happens here?";
+
+/// A stand-in jake hub answering every exec with `status` and `body`.
+async fn stand_in_hub(status: axum::http::StatusCode, body: String) -> String {
+  serve(Router::new().route("/exec", post(move || async move { (status, body) }))).await
+}
+
+/// A hub whose node answers the transcript `text`, as one chunk of the exec's stream.
+async fn hub_hearing(text: &str) -> String {
+  let transcript = serde_json::json!({"text": text, "language": "en"}).to_string();
+  let chunk = base64::engine::general_purpose::STANDARD.encode(transcript);
+  let event = serde_json::json!({"chunk": {"base64": chunk}});
+  stand_in_hub(axum::http::StatusCode::OK, format!("data: {event}\n\n")).await
+}
+
+/// A one-second video with a sound track written to `video`.
+fn make_sound_clip(video: &std::path::Path) {
+  let made = std::process::Command::new("/usr/bin/ffmpeg")
+    .args(["-v", "error", "-f", "lavfi", "-i", "testsrc=duration=1:size=64x64:rate=5"])
+    .args(["-f", "lavfi", "-i", "sine=duration=1", "-pix_fmt", "yuv420p", "-shortest"])
+    .arg(video)
+    .status()
+    .unwrap();
+  assert!(made.success());
+}
+
+/// A service that watches videos, its speech read through `hub`, with what its model is sent kept.
+async fn watching(hub: Option<String>) -> (Service, Received) {
+  let (address, received) = stand_in(counting()).await;
+  let service = service_built(Some(address), None, None, Some("/usr/bin/ffmpeg"), hub).await;
+  (service, received)
+}
+
+/// One `watch` look at the video `make` writes, held until it ends.
+async fn watched(service: &Service, make: fn(&std::path::Path)) -> Look {
+  let clip = service.dir.join("watched.mp4");
+  make(&clip);
+  let client = service.client();
+  let upload = client.upload(std::fs::read(&clip).unwrap(), "video/mp4").await.unwrap();
+  let look = client.create(&upload_look(Mode::Watch, WATCHED, upload.id), 30_000).await.unwrap();
+  assert_eq!(look.state, "done", "{:?}", look.error);
+  look
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_watch_of_a_video_with_speech_asks_the_model_with_the_transcript() {
+  let (service, received) = watching(Some(hub_hearing(SAID).await)).await;
+  let look = watched(&service, make_sound_clip).await;
+  assert_eq!(asked_text(&received), format!("{WATCHED}\n\n[Speech transcript]\n{SAID}"));
+  assert_eq!(look.speech.unwrap().text, SAID);
+  assert!(!look.speech_failed);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_watch_of_a_video_with_no_sound_track_asks_the_question_alone() {
+  let (service, received) = watching(None).await;
+  let look = watched(&service, crate::ground::make_clip).await;
+  assert_eq!(asked_text(&received), WATCHED);
+  assert!(look.speech.is_none());
+  assert!(!look.speech_failed);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_watch_of_a_sound_track_with_no_words_asks_the_question_alone() {
+  let (service, received) = watching(Some(hub_hearing("").await)).await;
+  let look = watched(&service, make_sound_clip).await;
+  assert_eq!(asked_text(&received), WATCHED);
+  assert!(look.speech.is_none());
+  assert!(!look.speech_failed);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_watch_whose_speech_is_not_transcribed_answers_from_the_picture_and_keeps_the_error_to_itself() {
+  let hub = stand_in_hub(axum::http::StatusCode::INTERNAL_SERVER_ERROR, HUB_ERROR.into()).await;
+  let (service, received) = watching(Some(hub)).await;
+  let look = watched(&service, make_sound_clip).await;
+  assert_eq!(asked_text(&received), WATCHED);
+  assert!(look.speech_failed);
+  assert!(!serde_json::to_string(&look).unwrap().contains(HUB_ERROR));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_watch_call_says_beside_its_answer_that_the_speech_was_not_transcribed() {
+  let hub = stand_in_hub(axum::http::StatusCode::INTERNAL_SERVER_ERROR, HUB_ERROR.into()).await;
+  let (service, _) = watching(Some(hub)).await;
+  let shell = serde_json::json!({"line": "shell"});
+  let called = async |name: &str, make: fn(&std::path::Path)| {
+    let clip = service.dir.join(name);
+    make(&clip);
+    let path = std::fs::canonicalize(&clip).unwrap().to_string_lossy().to_string();
+    tool_call(&service, "eye/watch", serde_json::json!({"path": path}), shell.clone()).await
+  };
+
+  let unheard = called("sound.mp4", make_sound_clip).await;
+  let answer = &unheard["structuredContent"]["answer"]["text"];
+  assert_eq!(unheard["content"][0]["text"], *answer, "{unheard}");
+  assert_eq!(unheard["content"][1]["text"], eye_server::tool::SPEECH_FAILED, "{unheard}");
+
+  let silent = called("silent.mp4", crate::ground::make_clip).await;
+  assert_eq!(silent["content"].as_array().unwrap().len(), 1, "{silent}");
 }

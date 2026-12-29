@@ -26,6 +26,7 @@ pub struct Material {
   pub images: Vec<ImagePart>,
   pub frames: Option<Frames>,
   pub speech: Option<Speech>,
+  pub speech_failed: bool,
 }
 
 pub fn media_type_of(path: &str) -> Option<&'static str> {
@@ -301,9 +302,29 @@ pub fn frames(
   Ok((parts, effective))
 }
 
+fn ffprobe(settings: &Settings) -> tokio::process::Command {
+  tokio::process::Command::new(settings.media.ffmpeg.replace("ffmpeg", "ffprobe"))
+}
+
+/// Whether the video holds a sound track.
+pub fn has_audio(settings: &Settings, video: &Path) -> Result<bool, String> {
+  let mut cmd = ffprobe(settings);
+  cmd
+    .arg("-v")
+    .arg("error")
+    .arg("-select_streams")
+    .arg("a")
+    .arg("-show_entries")
+    .arg("stream=index")
+    .arg("-of")
+    .arg("csv=p=0")
+    .arg(video);
+  let out = run(&mut cmd)?;
+  Ok(!String::from_utf8_lossy(&out.stdout).trim().is_empty())
+}
+
 pub fn probe_duration(settings: &Settings, video: &Path) -> Result<f64, String> {
-  let ffprobe = settings.media.ffmpeg.replace("ffmpeg", "ffprobe");
-  let mut cmd = tokio::process::Command::new(ffprobe);
+  let mut cmd = ffprobe(settings);
   cmd
     .arg("-v")
     .arg("error")
@@ -347,8 +368,14 @@ pub fn audio(settings: &Settings, video: &Path, wav: &Path) -> Result<(), String
 ///
 /// The audio is carried to the node by the hub's own upload (a command line is no place for megabytes),
 /// read by the whisper the node installed in stage 1, and the transcript is answered back on the exec's
-/// stream. `look` names the files on the node, so that two looks read there side by side.
-pub async fn speech(settings: &Settings, wav: &Path, language: &str, look: i64) -> Result<Speech, String> {
+/// stream. `look` names the files on the node, so that two looks read there side by side. None where the
+/// transcript holds no words.
+pub async fn speech(
+  settings: &Settings,
+  wav: &Path,
+  language: &str,
+  look: i64,
+) -> Result<Option<Speech>, String> {
   if !settings.speech.enabled {
     return Err("speech is turned off in the settings".into());
   }
@@ -405,20 +432,23 @@ pub async fn speech(settings: &Settings, wav: &Path, language: &str, look: i64) 
   let json: serde_json::Value = serde_json::from_str(out.trim()).map_err(|e| {
     format!("the transcript did not read: {e}: {}", out.chars().take(200).collect::<String>())
   })?;
-  let text = json.get("text").and_then(|t| t.as_str()).unwrap_or_default().to_string();
-  if text.is_empty() {
-    return Err("the speech model answered no words".into());
+  let text = json
+    .get("text")
+    .and_then(|t| t.as_str())
+    .ok_or("the speech model's transcript holds no text")?;
+  if text.trim().is_empty() {
+    return Ok(None);
   }
   let heard_in = json
     .get("language")
     .and_then(|l| l.as_str())
     .ok_or("the speech model's transcript names no language")?;
-  Ok(Speech {
-    text,
+  Ok(Some(Speech {
+    text: text.to_string(),
     language: heard_in.to_string(),
     model: settings.speech.model.clone(),
     ms: started.elapsed().as_millis() as i64,
-  })
+  }))
 }
 
 fn hub_token(env_file: &str) -> Result<String, String> {

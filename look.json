@@ -80,6 +80,7 @@
         "ms": { "type": "integer" }
       }
     },
+    "speechFailed": { "type": "boolean", "description": "Whether the video's speech was asked for and could not be transcribed, so the answer rests on the frames alone." },
     "frames": {
       "type": ["object", "null"],
       "additionalProperties": false,

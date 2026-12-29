@@ -19,6 +19,8 @@ bmo use eye/watch --arg path=https://www.youtube.com/watch?v=… --arg question=
   out, the settings' order is followed. The speech is read on the speech node either way.
 - **Frames and speech are read apart.** A dozen frames go to the chain's first backend as pictures; the audio is
   read by faster-whisper on the speech node's CPU and put into the prompt with the frames.
+- **A video with nothing said is no failure:** no sound track, or a track with no words, answers `speech` null.
+  Speech that could not be transcribed sets `speechFailed`, and a second line beside the answer says so.
 - **The frame budget bounds the look:** each frame is a picture the backend reads, so
   `maxFrames` (12 by default) decides what a minute of video is answered from. `fps` is the ceiling, not a
   promise: frames are taken evenly across the span when the count would take more.

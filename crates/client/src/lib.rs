@@ -259,6 +259,10 @@ pub struct Look {
   pub answer: Option<Answer>,
   #[serde(skip_serializing_if = "Option::is_none")]
   pub speech: Option<Speech>,
+  /// Whether the video's speech was asked for and could not be transcribed, so the answer rests on the frames
+  /// alone.
+  #[serde(default)]
+  pub speech_failed: bool,
   #[serde(skip_serializing_if = "Option::is_none")]
   pub frames: Option<Frames>,
   #[serde(skip_serializing_if = "Option::is_none")]

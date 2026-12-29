@@ -135,7 +135,9 @@ what was actually sent; `frames.tokensPerFrame` is null.
 
 **Speech.** The audio track is extracted and read on the speech node's CPU by faster-whisper `large-v3` int8, in the
 video's language, with timestamps; `speech.text` is the transcript and `speech.model` names the model. A
-video with no audio, or with `speech: false`, answers `speech` null. The transcript goes into the prompt the
+video with no sound track or no words in it, or with `speech: false`, answers `speech` null. Where the speech
+could not be transcribed, `speechFailed` is true and the model is asked the question with the frames alone. The
+transcript goes into the prompt the
 frames are asked with, after the English question under an English label, so the answer rests on what was
 said as well as on what was shown; the transcript itself stands in the video's language.
 

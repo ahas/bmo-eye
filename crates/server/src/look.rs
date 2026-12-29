@@ -171,33 +171,37 @@ async fn video_material(
     }),
     images: frames,
     speech: None,
+    speech_failed: false,
   };
   if options.speech {
     match heard(settings, work, video, &options.language, look.id).await {
-      Ok(speech) => {
+      Ok(Some(speech)) => {
         material.text = format!("{question}\n\n[Speech transcript]\n{}", speech.text);
         material.speech = Some(speech);
       }
-      Err(e) => material.text = format!("{question}\n\n[The speech could not be transcribed: {e}]"),
+      Ok(None) => {}
+      Err(()) => material.speech_failed = true,
     }
   }
   Ok(material)
 }
 
-/// What was said in the video; a failure is logged, and the look goes on without it.
+/// What was said in the video, none where it has no sound track or no words. A failure is logged here and its
+/// words go no further.
 async fn heard(
   settings: &Settings,
   work: &WorkDir,
   video: &Path,
   language: &str,
   look: i64,
-) -> Result<Speech, String> {
+) -> Result<Option<Speech>, ()> {
+  let logged = |step: &str, why: String| eprintln!("bmo-eye: the {step} of look {look}: {why}");
+  if !media::has_audio(settings, video).map_err(|e| logged("sound track", e))? {
+    return Ok(None);
+  }
   let wav = work.0.join("audio.wav");
-  media::audio(settings, video, &wav)
-    .inspect_err(|e| eprintln!("bmo-eye: the audio of look {look}: {e}"))?;
-  media::speech(settings, &wav, language, look)
-    .await
-    .inspect_err(|e| eprintln!("bmo-eye: the speech of look {look}: {e}"))
+  media::audio(settings, video, &wav).map_err(|e| logged("audio", e))?;
+  media::speech(settings, &wav, language, look).await.map_err(|e| logged("speech", e))
 }
 
 /// Asks the chain about each page alone and stops at the first page no backend answers. The look's outcome is the

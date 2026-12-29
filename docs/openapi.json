@@ -276,6 +276,11 @@
               }
             ]
           },
+          "speechFailed": {
+            "default": false,
+            "description": "Whether the video's speech was asked for and could not be transcribed, so the answer rests on the frames\nalone.",
+            "type": "boolean"
+          },
           "startedAt": {
             "format": "int64",
             "type": [

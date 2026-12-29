@@ -256,6 +256,7 @@ fn answered(
       truncated: reply.cut.is_some(),
     }),
     speech: material.speech.clone(),
+    speech_failed: material.speech_failed,
     frames: material.frames.clone(),
     pages: None,
     usage: Usage {

@@ -149,6 +149,7 @@ the route's relation; the judgement above is what binds a source that is a path.
 | `chain` | Every backend tried, in order (「The chain report」) |
 | `answer` | The answer, `{ "text", "format", "truncated" }`, or null |
 | `speech` | For `watch`: the speech read from the audio, or null (「Speech」) |
+| `speechFailed` | Whether the speech was asked for and could not be transcribed (「Speech」) |
 | `frames` | For `watch`: `{ "count", "fps", "tokensPerFrame" }`, what was taken from the video |
 | `pages` | For `read`: one entry per page read, `{ "page", "text", "truncated" }` |
 | `usage` | `{ "promptTokens", "outputTokens", "firstTokenMs", "totalMs" }` of the answering backend, each null where it does not apply |
@@ -336,8 +337,10 @@ answer is written.
 
 `watch` reads the video's speech apart from its frames, so the answer rests on what was said as well as
 on what was shown. `speech.text` is the transcript and `speech.language` its language; `speech.model`
-names what read it. A video with no audio, or with `speech: false`, answers `speech` null. The transcript
-is the speech node's CPU model's
+names what read it. A video with no sound track, one whose track holds no words, or a look with
+`speech: false` answers `speech` null and `speechFailed` false. Where the speech was asked for and could not
+be transcribed, `speech` is null, `speechFailed` is true and the answer is written from the frames alone; the
+reason stands in the server's log. The transcript is the speech node's CPU model's
 (faster-whisper `large-v3` int8, `docs/engines.md`).
 
 ## Limits

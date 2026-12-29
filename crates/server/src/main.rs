@@ -13,7 +13,8 @@ use eye_server::routes::{App, app};
 use eye_server::store::Store;
 use eye_server::token::read_or_make_token;
 use eye_server::tool::{
-  answer_text, client_of_call, default_question, ground_for, ground_of_call, refusal, source_ref,
+  SPEECH_FAILED, answer_text, client_of_call, default_question, ground_for, ground_of_call, refusal,
+  source_ref,
 };
 
 #[derive(Parser)]
@@ -384,6 +385,9 @@ async fn show(client: EyeClient, new: NewLook, wait: i64, json: bool) -> Result<
     }
     if let Some(s) = &look.speech {
       eprintln!("[speech] {}", s.text.chars().take(200).collect::<String>());
+    }
+    if look.speech_failed && look.state == "done" {
+      eprintln!("[speech] {SPEECH_FAILED}");
     }
     let backend = look.backend.as_ref().map(|b| b.name.clone()).unwrap_or_else(|| "-".into());
     let whole = look.ended_at.zip(Some(look.created_at)).map(|(e, c)| e - c).unwrap_or(0);
