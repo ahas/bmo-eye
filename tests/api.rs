@@ -958,33 +958,19 @@ async fn every_tool_answer_is_one_the_output_schema_accepts() {
   let question = "who is shown?";
 
   let answers = [
-    (
-      "see",
-      "vision",
-      tool_see(&answering, shell.clone()).await.0,
-    ),
+    ("see", "vision", tool_see(&answering, shell.clone()).await.0),
     ("see", "caller", tool_see(&handing, chat_line).await.0),
     (
       "read",
       "vision",
-      tool_call(
-        &answering,
-        "eye/read",
-        serde_json::json!({"path": picture(&answering)}),
-        shell.clone(),
-      )
-      .await,
+      tool_call(&answering, "eye/read", serde_json::json!({"path": picture(&answering)}), shell.clone())
+        .await,
     ),
     (
       "watch",
       "vision",
-      tool_call(
-        &answering,
-        "eye/watch",
-        serde_json::json!({"path": clip, "question": question}),
-        shell,
-      )
-      .await,
+      tool_call(&answering, "eye/watch", serde_json::json!({"path": clip, "question": question}), shell)
+        .await,
     ),
   ];
 
