@@ -23,7 +23,7 @@ watermark, a machine's mark — is not a text layer, so a scanned page needs rea
 used at all; a page with no covering raster needs only a little. The document's route follows from its
 pages: `text`, `image`, `mixed`, `blank`, `empty`, `unsupported` or `error`. The route and the page count
 are what the reading step is built on, and the pages a document cannot give as text are the pages the
-vision service must be shown.
+picture reader must be shown.
 
 ### Office and Hangul documents
 
@@ -70,9 +70,9 @@ in place of it. A text page with no picture never calls the engine.
 
 A page without a text layer is drawn as a picture with `pdftoppm` at `--dpi` (300 by default), which
 applies the page's declared `/Rotate`; a document that is itself a picture is used as it stands. It is
-sent no larger than `--max-side` (2400 by default): the vision service's picture reader keeps about 300
+sent no larger than `--max-side` (2400 by default): the picture reader's model keeps about 300
 tokens of a picture, so nothing above that is seen. The page is asked for `--max-tokens` (4096) with
-thinking off, at the address and model the settings' `[vision]` section names (`docs/engines.md`).
+of the picture reader (`docs/engines.md`).
 
 ### Which way up a page stands
 
@@ -113,10 +113,10 @@ its token room is read again in two.
 A page that no page came out of is read another way, and only a page every way failed is left unread. The
 ways, in order: two parts at the settled turn; the whole page in one call; the whole page at the other turn
 the ink offered (a sideways page's other quarter turn, else the half turn); four overlapping strips; and,
-only under `--allow-hosted`, the whole page by the hosted backend. A way follows another only where the
+only under `--allow-hosted`, the whole page with a hosted service allowed. A way follows another only where the
 earlier one gave no answer, an answer that is a loop, or an answer cut at its token room; a cut answer is
 kept as the reading only when no way reads the page whole, and the record says it is truncated.
-A page every way failed on is stamped with the engine it was asked of (the vision service's model and
+A page every way failed on is stamped with the engine it was asked of (the model the agent stood ready with and
 whether the hosted way was allowed); a later read asks it again only when that engine is not the same, or
 with `--retry-unread`, and the Markdown says so. A part that is a loop ends its way at once, since the
 page is then a loop. The page record keeps `ways`: for each way tried the
@@ -133,18 +133,19 @@ never failed by them: a page of nothing but a seal is a page that was read.
 
 ### The engines a page is shown to
 
-This route asks its engines itself: a page is shown to the one vision service the settings' `[vision]` section
-names (`address` with its `/v1`, `model`, `key_file`), and the hosted backend is the one `[hosted.openrouter]`
-names; the unit's own looks read neither section, and a new install writes neither. Every document thread
-asks it at once; its nodes and its queue are the service's own. The hosted backend is never asked in the
-ordinary ways: these documents carry names, signatures and seals and its words would leave the machine,
-so it is the last way of a page and only under `--allow-hosted`.
+A page is shown to the agent agency keeps for reading pictures, `agent:picture-reader`, asked through the model
+gateway the settings' `[gateway]` section names (`docs/engines.md`). These documents carry names, signatures
+and seals, so every request carries `x-bmo-own-engine`: agency then passes over every road that leaves for a
+hosted service, Claude Code, Anthropic, Codex, DeepSeek and OpenRouter among them, and only a registered model
+answers. A page that model fails on is recorded as failed, and no word of it has left the machine. The one
+exception is `--allow-hosted`, whose last way of a page asks the agent without the mark: that allows a hosted
+service, and a road of the agent's that answers first still reads the page.
 
-Before the first page is asked, the run checks the service once: it asks `/v1/models` whether the
-settings' model is served and shows the service a probe picture of known words, which it must read back
-to be asked at all. Its own health and model answers have been known to deny that it reads pictures
-while it read them fine, so only the probe settles it. The service's served models, its model and how
-the probe ended are kept in `read-summary.json` under `engines_checked`.
+Before the first page is asked, the run checks the agent once: it asks `GET /v1/models/agent:picture-reader`
+under the same mark whether it would answer, and shows it a probe picture of known words, which it must read
+back to be asked at all. A model's own health and model answers have been known to deny that it reads pictures
+while it read them fine, so only the probe settles it. The model the agent stood ready with and how the probe ended are kept
+in `read-summary.json` under `engines_checked`.
 
 ### A file kept in more than one place
 
@@ -171,7 +172,7 @@ reads every page again, and `--keep-pages` leaves the pictures a page was drawn 
 
 ## Mending misread terms
 
-`correct` goes through the page records and asks the same vision service, with no picture, about each page
+`correct` goes through the page records and asks the same agent, with no picture, about each page
 the engine read: its text, the document and folder name, the terms in `scripts/riskplan-terms.txt` (the labels
 of the work plan and the risk-work list, and the work, equipment and safety terms of this kind of
 document), and the words that stand two or more times on the document's other pages. The node answers a
@@ -235,6 +236,6 @@ systemd-run --user --unit=eye-transcribe --collect \
 
 and read with `journalctl --user -u eye-transcribe` and the run folder's `read-summary.json`,
 `correct-summary.json`, `write-summary.json` and `place-summary.json`. It is stopped and started again
-without loss. The script runs on the system's `python3`, as its first line says. The unit needs the vision
-service of the settings, Pillow and numpy in that Python, `soffice` with the H2Orestart filter and poppler
+without loss. The script runs on the system's `python3`, as its first line says. The unit needs the model
+gateway of the settings, Pillow and numpy in that Python, `soffice` with the H2Orestart filter and poppler
 (`install.toml`).

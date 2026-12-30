@@ -10,3 +10,4 @@ mod road;
 mod settings;
 mod support;
 mod token;
+mod transcribe;

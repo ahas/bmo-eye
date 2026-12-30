@@ -68,7 +68,7 @@ def write_json(path: Path, value) -> None:
     os.replace(tmp, path)
 
 
-# The settings that name the vision service, the same file the service reads (docs/engines.md).
+# The settings that name the model gateway, the same file the service reads (docs/engines.md).
 DEFAULT_SETTINGS = "~/.local/share/bmo/data/eye/settings.toml"
 # What the reading note says to its Korean reader stands in its own file, one sentence to a key.
 MESSAGES = json.loads((SCRIPTS / "transcribe-ko.json").read_text(encoding="utf-8"))

@@ -225,7 +225,7 @@ def read_page_as_text(row: dict, page: dict, source: Path, work: Path, pool: Bac
               "error": None if text else "the text layer held no words"}
     if not (page.get("images") or 0) or pool is None:
         if (page.get("images") or 0) and pool is None:
-            record["marks_error"] = "no engine is set up: the settings name no vision service"
+            record["marks_error"] = "no engine is set up: no picture reader answers"
         return record
     record["calls"] = 1
     try:
@@ -596,7 +596,7 @@ def read_document(row: dict, pool: BackendPool | None, options: argparse.Namespa
                 continue
             if pool is None:
                 keep({"n": page["n"], "method": "engine", "text": "", "markers": {},
-                      "error": "no engine is set up: the settings name no vision service"})
+                      "error": "no engine is set up: no picture reader answers"})
                 continue
             try:
                 keep(read_page_as_picture(row, page, source, work, pool, options))

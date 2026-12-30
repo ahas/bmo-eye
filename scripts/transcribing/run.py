@@ -36,7 +36,7 @@ def open_engines(args: argparse.Namespace, backends: list[Backend], needed: bool
 
 
 def engine_key(checked: dict, hosted: bool) -> str | None:
-    """Which engine a page was asked of: the service that answered the probe with the model it serves."""
+    """Which engine a page was asked of: the model the agent stood ready with."""
     served = sorted(f"{name}={info.get('model')}" for name, info in checked.items()
                     if info.get("probe") == "ok")
     return hashlib.sha256(json.dumps([served, hosted]).encode()).hexdigest()[:16] if served else None

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Read a folder of documents page by page: their text layers as they stand, their pictures through the vision service.
+"""Read a folder of documents page by page: their text layers as they stand, their pictures through the picture reader.
 
 The `scan` command walks a folder and asks each document what it is -- page count, whether each page
 carries a text layer, its declared rotation, its geometry and the pictures inside it -- so the run
@@ -7,11 +7,11 @@ knows which pages it can take as text and which it must read as pictures.
 
 The `read` command works through that manifest: a page with a text layer of its own is taken from the
 file as it stands, and a page that is a picture is drawn at a set resolution, turned upright and
-transcribed by the vision service the settings' `[vision]` section names, with its handwriting,
+transcribed by the agent agency keeps for reading pictures, with its handwriting,
 signatures, stamps, drawings and unreadable places marked in what it answers.
 
-Before the first page is asked, the run checks the service once, by a probe picture of known words
-and the models it serves, and shows it no page unless it reads the picture back. A byte-identical
+Before the first page is asked, the run checks the agent once, by a probe picture of known words,
+and shows it no page unless it reads the picture back. A byte-identical
 copy of a document is read once, and its answer is shared with every copy.
 
 The scan records counts and shapes only, so it leaves nothing of what the documents say in the files it
@@ -38,17 +38,17 @@ def add_read_options(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--force", action="store_true", help="read every page again, keeping no earlier answer")
     parser.add_argument("--retry-unread", action="store_true",
                         help="ask again the pages every way failed on, though the engines are the same ones")
-    parser.add_argument("--settings", default=DEFAULT_SETTINGS, help="the settings naming the vision service")
+    parser.add_argument("--settings", default=DEFAULT_SETTINGS, help="the settings naming the model gateway")
     parser.add_argument("--allow-hosted", action="store_true",
-                        help="let the hosted backend read a page every vision way failed on: its words leave this machine")
+                        help="let a hosted service read a page every way kept to this machine failed on: its words leave it")
     parser.add_argument("--dpi", type=int, default=DEFAULT_DPI, help="the resolution a page is drawn at")
     parser.add_argument("--max-side", type=int, default=DEFAULT_MAX_SIDE,
-                        help="the longest side of the picture the vision service is sent")
+                        help="the longest side of the picture the reader is sent")
     parser.add_argument("--max-tokens", type=int, default=DEFAULT_MAX_TOKENS, help="the room a page's answer is given")
     parser.add_argument("--probe-tokens", type=int, default=DEFAULT_PROBE_TOKENS,
                         help="the room a page's way up is tried out in, before it is read whole")
     parser.add_argument("--timeout", type=int, default=DEFAULT_TIMEOUT,
-                        help="how long one call to the vision service is waited for, its queue included")
+                        help="how long one call to the picture reader is waited for, its queue included")
     parser.add_argument("--keep-pages", action="store_true",
                         help="keep the pictures a page was drawn as, under the run folder")
 
@@ -85,10 +85,10 @@ def main(argv: list[str] | None = None) -> int:
     correct.add_argument("--run", default="default", help=run_help)
     correct.add_argument("--terms", default=str(TERMS_FILE), help="the file of terms, one per line")
     correct.add_argument("--jobs", type=int, default=min(8, (os.cpu_count() or 4)), help="documents at a time")
-    correct.add_argument("--settings", default=DEFAULT_SETTINGS, help="the settings naming the vision service")
+    correct.add_argument("--settings", default=DEFAULT_SETTINGS, help="the settings naming the model gateway")
     correct.add_argument("--allow-hosted", action="store_true", help=argparse.SUPPRESS)
     correct.add_argument("--timeout", type=int, default=DEFAULT_TIMEOUT,
-                         help="how long one call to the vision service is waited for, its queue included")
+                         help="how long one call to the picture reader is waited for, its queue included")
     correct.set_defaults(func=cmd_correct)
 
     write = commands.add_parser("write", help="write the Markdown beside each document")

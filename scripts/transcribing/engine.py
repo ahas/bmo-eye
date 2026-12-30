@@ -1,4 +1,4 @@
-"""The vision service and the hosted backend: who is asked, and the check before the first page."""
+"""The picture reader agent behind the model gateway: how it is asked, and the check before the first page."""
 from __future__ import annotations
 
 import base64
@@ -15,11 +15,16 @@ import urllib.request
 from pathlib import Path
 
 
-OPENROUTER_ADDRESS = "https://openrouter.ai/api/v1"
-DEFAULT_TIMEOUT = 300      # a page is waited for however long the vision service takes, its queue included
-# The words a node must read back from a probe picture before the run shows it a page. A node's `/health`
-# answered `images: false` and its `/v1/models` answered text-only modalities while it read pictures fine,
-# so nothing but a picture it reads settles whether a node reads.
+GATEWAY_ADDRESS = "http://127.0.0.1:18030"
+GATEWAY_KEY_FILE = "~/.local/share/bmo/data/env/llm-gateway.key"
+# The model name that asks the agent picked for reading pictures; the service's own looks ask the same.
+AGENT_MODEL = "agent:picture-reader"
+# Keeps a question off every hosted service: these documents carry names, signatures and seals.
+OWN_ENGINE = {"x-bmo-own-engine": "1"}
+DEFAULT_TIMEOUT = 300      # a page is waited for however long the answer takes, its queue included
+# The words the agent must read back from a probe picture before the run shows it a page. A model's own
+# health and model answers have denied that it reads pictures while it read them fine, so nothing but a
+# picture it reads settles whether it reads.
 PROBE_TEXT = "TESTER 4873 PAGE"
 PROBE_PROMPT = ("Read the words printed on this picture exactly as they stand. "
                 "Answer with those words and nothing else.")
@@ -36,14 +41,14 @@ class ReadError(Exception):
 
 @dataclasses.dataclass
 class Backend:
-    """One engine a page is shown to: the vision service, or a hosted backend once it is allowed."""
+    """One way to ask the agent: kept to the machine's own engines, or, once allowed, with no such limit."""
 
     kind: str
     name: str
     url: str
     model: str
     key_file: str
-    thinking_off: dict
+    marks: dict
     _key: str | None = dataclasses.field(default=None, repr=False, compare=False)
 
     def key(self) -> str:
@@ -52,10 +57,12 @@ class Backend:
             self._key = path.read_text(encoding="utf-8").strip()
         return self._key
 
+    def headers(self) -> dict:
+        return {"authorization": f"Bearer {self.key()}", **self.marks}
+
 
 def load_backends(settings_path: str, allow_hosted: bool) -> tuple[list[Backend], list[str]]:
-    """The engine the settings name, and what the run skipped and why."""
-    notes: list[str] = []
+    """The ways the run may ask, over the gateway the settings name, and why there are none."""
     path = Path(os.path.expanduser(settings_path))
     if not path.is_file():
         return [], [f"no settings at {path}"]
@@ -64,25 +71,13 @@ def load_backends(settings_path: str, allow_hosted: bool) -> tuple[list[Backend]
     except (tomllib.TOMLDecodeError, OSError) as exc:
         return [], [f"settings {path}: {type(exc).__name__}: {exc}"]
 
-    backends: list[Backend] = []
-    vision = raw.get("vision") or {}
-    if not (vision.get("address") and vision.get("model")):
-        notes.append("the settings name no [vision] service")
-    else:
-        address = str(vision["address"]).rstrip("/")
-        backends.append(Backend("vision", "vision", f"{address}/chat/completions",
-                                str(vision["model"]), str(vision.get("key_file") or ""),
-                                {"chat_template_kwargs": {"enable_thinking": False}}))
+    gateway = raw.get("gateway") or {}
+    url = str(gateway.get("address") or GATEWAY_ADDRESS).rstrip("/") + "/v1/chat/completions"
+    key_file = str(gateway.get("key_file") or GATEWAY_KEY_FILE)
+    backends = [Backend("vision", "agent", url, AGENT_MODEL, key_file, OWN_ENGINE)]
     if allow_hosted:
-        hosted = (raw.get("hosted") or {}).get("openrouter") or {}
-        if hosted.get("enabled"):
-            address = str(hosted.get("address") or OPENROUTER_ADDRESS).rstrip("/")
-            backends.append(Backend("hosted", "openrouter", f"{address}/chat/completions",
-                                    str(hosted.get("model") or ""), str(hosted.get("key_file") or ""),
-                                    {"reasoning": {"enabled": False}}))
-        else:
-            notes.append("the hosted backend is asked but the settings do not enable it")
-    return backends, notes
+        backends.append(Backend("hosted", "agent-hosted", url, AGENT_MODEL, key_file, {}))
+    return backends, []
 
 
 class BackendPool:
@@ -118,9 +113,31 @@ class BackendPool:
                 "output_tokens": dict(self._tokens_out), "failures": dict(self._failures)}
 
 
+def refusal_words(exc: urllib.error.HTTPError) -> str:
+    """The sentence of a refusal in the OpenAI shape, whole; a body holding none as it opens."""
+    body = exc.read().decode("utf-8", "replace") if exc.fp else str(exc)
+    try:
+        return str(json.loads(body)["error"]["message"])
+    except (json.JSONDecodeError, KeyError, TypeError):
+        return body[:200]
+
+
+def answered(backend: Backend, request: urllib.request.Request, timeout: int) -> dict:
+    """The JSON the gateway answers a request with, or why it answered none."""
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            return json.load(response)
+    except urllib.error.HTTPError as exc:
+        raise ReadError(f"{backend.name} HTTP {exc.code}: {refusal_words(exc)}") from exc
+    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        raise ReadError(f"{backend.name}: {type(exc).__name__}: {exc}") from exc
+    except json.JSONDecodeError as exc:
+        raise ReadError(f"{backend.name}: the answer did not read: {exc}") from exc
+
+
 def ask_backend(backend: Backend, pictures: list[Path], prompt: str, max_tokens: int,
                 timeout: int) -> dict:
-    """One picture read by one engine, as the unit's own `read` sends it (docs/engines.md)."""
+    """One picture read by the agent, as the unit's own `read` sends it (docs/engines.md)."""
     content: list[dict] = [{"type": "text", "text": prompt}]
     for path in pictures:
         kind = "png" if path.suffix.lower() == ".png" else "jpeg"
@@ -128,21 +145,11 @@ def ask_backend(backend: Backend, pictures: list[Path], prompt: str, max_tokens:
         content.append({"type": "image_url", "image_url": {"url": f"data:image/{kind};base64,{data}"}})
     body = {"model": backend.model, "messages": [{"role": "user", "content": content}],
             "max_tokens": max_tokens, "temperature": 0, "stream": False}
-    body.update(backend.thinking_off)
     request = urllib.request.Request(
         backend.url, data=json.dumps(body).encode("utf-8"),
-        headers={"content-type": "application/json", "authorization": f"Bearer {backend.key()}"})
+        headers={"content-type": "application/json", **backend.headers()})
     started = time.time()
-    try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
-            payload = json.load(response)
-    except urllib.error.HTTPError as exc:
-        detail = exc.read().decode("utf-8", "replace")[:200] if exc.fp else str(exc)
-        raise ReadError(f"{backend.name} HTTP {exc.code}: {detail}") from exc
-    except (urllib.error.URLError, TimeoutError, OSError) as exc:
-        raise ReadError(f"{backend.name}: {type(exc).__name__}: {exc}") from exc
-    except json.JSONDecodeError as exc:
-        raise ReadError(f"{backend.name}: the answer did not read: {exc}") from exc
+    payload = answered(backend, request, timeout)
 
     choice = (payload.get("choices") or [{}])[0]
     message = choice.get("message") or {}
@@ -156,15 +163,16 @@ def ask_backend(backend: Backend, pictures: list[Path], prompt: str, max_tokens:
         reason = message.get("reasoning_content")
         raise ReadError(f"{backend.name} answered no words"
                         + (f" (it thought {len(reason)} characters)" if reason else f" ({finish})"))
-    return {"text": text, "finish": finish, "seconds": round(time.time() - started, 1),
+    return {"text": text, "model": payload.get("model") or backend.model, "finish": finish,
+            "seconds": round(time.time() - started, 1),
             "prompt_tokens": prompt_tokens, "output_tokens": output_tokens}
 
 
 def ask_engine(pool: BackendPool, pictures: list[Path], prompt: str, max_tokens: int,
                timeout: int, kind: str = "vision") -> dict:
-    """One picture read by the engine of this kind.
+    """One picture read by the way of this kind.
 
-    The hosted backend is asked only where the caller names it: its words leave this machine.
+    The hosted way is asked only where the caller names it: its words may leave this machine.
     """
     backend = pool.acquire(kind)
     if backend is None:
@@ -186,28 +194,10 @@ def ask_engine(pool: BackendPool, pictures: list[Path], prompt: str, max_tokens:
         raise ReadError(reason)
     answer["backend"] = backend.name
     answer["kind"] = backend.kind
-    answer["model"] = backend.model
     return answer
 
 
 # ---------------------------------------------------------------- the run-start engine check
-
-def node_get(backend: Backend, suffix: str, timeout: int) -> dict:
-    """One GET to a node's own address, beside the chat URL the settings give it."""
-    root = backend.url.split("/v1/")[0]
-    request = urllib.request.Request(root + suffix,
-                                     headers={"authorization": f"Bearer {backend.key()}"})
-    try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
-            return json.load(response)
-    except urllib.error.HTTPError as exc:
-        detail = exc.read().decode("utf-8", "replace")[:200] if exc.fp else str(exc)
-        raise ReadError(f"{backend.name} HTTP {exc.code}: {detail}") from exc
-    except (urllib.error.URLError, TimeoutError, OSError) as exc:
-        raise ReadError(f"{backend.name}: {type(exc).__name__}: {exc}") from exc
-    except json.JSONDecodeError as exc:
-        raise ReadError(f"{backend.name}: the answer did not read: {exc}") from exc
-
 
 def make_probe_picture(work: Path) -> Path:
     """A white card with the probe's words printed on it, enlarged so a picture reader sees them."""
@@ -224,21 +214,14 @@ def make_probe_picture(work: Path) -> Path:
 
 
 def check_backend(backend: Backend, probe_png: Path, timeout: int) -> dict:
-    """What the service serves and whether it reads a picture: the models it serves first, then the probe's words."""
-    info = {"served": [], "model": backend.model, "probe": None, "seconds": None}
+    """Whether the agent would answer under this way's marks, and whether it reads the probe's words."""
+    info = {"model": backend.model, "probe": None, "seconds": None}
     started = time.time()
     try:
-        served = [str(model.get("id"))
-                  for model in node_get(backend, "/v1/models", timeout).get("data") or []
-                  if model.get("id")]
-        info["served"] = served
-        if not served:
-            info["probe"] = "the service serves no model"
-            return info
-        if backend.model not in served:
-            info["probe"] = (f"the settings name {backend.model}, the service serves "
-                             + ", ".join(served))
-            return info
+        standing = backend.url.replace("/chat/completions", f"/models/{backend.model}")
+        ready = answered(backend, urllib.request.Request(standing, headers=backend.headers()), timeout)
+        # The readiness answer names the model with no node, so a page's stamp holds whichever node serves.
+        info["model"] = ready.get("model") or backend.model
         answer = ask_backend(backend, [probe_png], PROBE_PROMPT, PROBE_ANSWER_TOKENS, timeout)
         read_back = " ".join(answer["text"].split()).upper()
         if PROBE_TEXT in read_back:
@@ -254,7 +237,7 @@ def check_backend(backend: Backend, probe_png: Path, timeout: int) -> dict:
 
 
 def check_engines(backends: list[Backend], timeout: int) -> tuple[list[Backend], dict]:
-    """Ask the service what it serves and to read a probe picture; keep the service that reads it."""
+    """Ask the agent to read a probe picture; keep the way that reads it."""
     services = [backend for backend in backends if backend.kind == "vision"]
     if not services:
         return backends, {}

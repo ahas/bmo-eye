@@ -169,7 +169,7 @@ wrote; a page's own `truncated` says the same of that page.
   is a `failed` rung, and the next rung takes the look.
 - **A cut answer is kept, and its rung is `answered`.** Where a backend ends its answer at its token cap
   (`finish_reason` `length`) with words written, the text it wrote is the answer, `truncated` is true and
-  the rung's `reason` names the cap; the chain stops there rather than failing on to the next backend. An
+  the rung's `reason` names the cap; the chain stops there rather than failing on to the next rung. An
   answer cut with no words at all is a `failed` rung, and an answer the engine ended for any other reason
   is one too. Under `json` the cut answer is kept only where it still reads as a JSON document.
 
