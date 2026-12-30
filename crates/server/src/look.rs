@@ -7,7 +7,7 @@ use bmo_eye_client::State as LookState;
 use bmo_eye_client::*;
 
 use crate::admission::NAMESPACE;
-use crate::chain::Chain;
+use crate::chain::walk;
 use crate::config::{Settings, expand};
 use crate::ground::Ground;
 use crate::media::{self, ImagePart, Material};
@@ -79,12 +79,11 @@ async fn prepare_and_answer(
   let key = settings.identity_key(NAMESPACE);
   let question = crate::english::question(&settings.gate, key.as_deref(), &look.question, look.id).await;
   let material = gather(app, look, mode, ground, question).await?;
-  let chain = Chain::for_options(settings, &look.options);
   // A document is asked page by page, so `pages` carries each page's own answer.
   if mode == Mode::Read && material.images.len() > 1 {
-    return Ok(read_pages(settings, &chain, look, material).await);
+    return Ok(read_pages(settings, look, material).await);
   }
-  Ok(chain.walk(settings, mode, &look.options, &material).await)
+  Ok(walk(settings, mode, &look.options, &material).await)
 }
 
 /// What the look's sources give a backend to read: their pictures, or a video's frames and speech.
@@ -206,7 +205,7 @@ async fn heard(
 
 /// Asks the chain about each page alone and stops at the first page no backend answers. The look's outcome is the
 /// first page's, with the pages answered so far.
-async fn read_pages(settings: &Settings, chain: &Chain, look: &Look, material: Material) -> Outcome {
+async fn read_pages(settings: &Settings, look: &Look, material: Material) -> Outcome {
   let mut collected = Vec::new();
   let mut first: Option<Outcome> = None;
   for (i, image) in material.images.into_iter().enumerate() {
@@ -215,7 +214,7 @@ async fn read_pages(settings: &Settings, chain: &Chain, look: &Look, material: M
       images: vec![image],
       ..Material::default()
     };
-    let outcome = chain.walk(settings, Mode::Read, &look.options, &one).await;
+    let outcome = walk(settings, Mode::Read, &look.options, &one).await;
     let page = outcome.answer.as_ref().map(|a| Page {
       page: i as i64 + 1,
       text: a.text.clone(),

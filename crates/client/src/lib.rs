@@ -130,12 +130,6 @@ pub struct Options {
   /// no model of its own leaves it false, and its look fails rather than ends handed off.
   #[serde(default)]
   pub hand_off: bool,
-  /// The one backend the look asks, `vision` or `openrouter`; unset, the settings' chain is walked.
-  #[serde(skip_serializing_if = "Option::is_none")]
-  pub backend: Option<String>,
-  /// The OpenRouter model the look asks; named alone, it asks OpenRouter.
-  #[serde(skip_serializing_if = "Option::is_none")]
-  pub model: Option<String>,
 }
 
 /// The longest answer a `read` look writes where it asks for none: enough for a dense page's table or list.
@@ -158,8 +152,6 @@ impl Default for Options {
       tables: true,
       max_tokens: default_max_tokens(),
       hand_off: false,
-      backend: None,
-      model: None,
     }
   }
 }
@@ -314,8 +306,6 @@ pub struct NewOptions {
   pub tables: Option<bool>,
   pub max_tokens: Option<i64>,
   pub hand_off: Option<bool>,
-  pub backend: Option<String>,
-  pub model: Option<String>,
 }
 
 impl NewOptions {
@@ -359,8 +349,6 @@ impl NewOptions {
     if let Some(on) = self.hand_off {
       run.hand_off = on
     }
-    run.backend = self.backend;
-    run.model = self.model;
     run
   }
 
@@ -369,19 +357,6 @@ impl NewOptions {
   /// asked name is the mode's own and in its shape (`docs/api.md`, 「Errors of the routes」).
   pub fn refusal_for(&self, mode: Mode) -> Option<String> {
     let word = mode.as_str();
-    if self.backend.as_ref().is_some_and(|word| word != "vision" && word != "openrouter") {
-      return Some("backend is vision or openrouter".into());
-    }
-    if let Some(id) = &self.model {
-      if !is_model_id(id) {
-        return Some("model is an OpenRouter model id: 1 to 200 ASCII characters with no space".into());
-      }
-      if self.backend.as_deref() == Some("vision") {
-        return Some(
-          "model names an OpenRouter model: the vision service's model is set in the settings".into(),
-        );
-      }
-    }
     // An unset format runs with its default, which always reads.
     if self.format.as_ref().is_some_and(|text| !is_answer_format(text)) {
       return Some("format is text, markdown or json".into());
@@ -464,11 +439,6 @@ impl NewOptions {
 /// Whether a word reads as one of the answer formats the modes state (`docs/api.md`, 「Modes」's option table).
 fn is_answer_format(word: &str) -> bool {
   word == "text" || word == "markdown" || word == "json"
-}
-
-/// Whether a word can be an OpenRouter model id, whatever the ids OpenRouter holds today.
-fn is_model_id(word: &str) -> bool {
-  (1..=200).contains(&word.len()) && word.bytes().all(|byte| byte.is_ascii_graphic())
 }
 
 /// Whether a word reads as a BCP 47 language tag: a language part of two to four letters, then

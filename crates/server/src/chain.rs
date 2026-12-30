@@ -1,63 +1,50 @@
-//! The chain a look walks: the vision service the settings name, then OpenRouter, then the caller's own
-//! model, or the one backend the look names before the caller (`docs/modes.md`). Each rung answers whether it
-//! takes the look, and what it answers.
+//! The chain a look walks: the agent agency keeps for reading pictures, then the caller's own model
+//! (`docs/modes.md`). Each rung answers whether it takes the look, and what it answers.
 
 use std::path::PathBuf;
 
 use bmo_eye_client::*;
 
-use crate::config::{Settings, expand};
+use crate::config::{Gateway, Settings, expand};
 use crate::media::{Material, message};
 use crate::store::Outcome;
 
-/// Why a hosted rung switched on asks nothing: the settings name no model for it.
-const OPENROUTER_UNNAMED: &str = "no OpenRouter model is named (hosted.openrouter.model)";
+/// The model name that asks the agent picked for reading pictures; its provider, model, thinking and
+/// fallbacks are that agent's settings, kept by agency.
+pub const AGENT_MODEL: &str = "agent:picture-reader";
 
-const OPENROUTER_OFF: &str = "OpenRouter is switched off in the settings (hosted.openrouter.enabled)";
-const VISION_UNNAMED: &str = "no vision service is named in the settings";
+/// The refusals of an agent that rests: nothing is set up to read pictures, which is no fault of this unit.
+const RESTING: [&str; 5] = ["function-off", "unknown-agent", "agent-off", "no-road", "road-closed"];
 
 /// One rung of a mode's chain.
-#[derive(Debug, Clone)]
-pub enum Rung {
-  Vision {
-    address: String,
-    model: String,
-    key_file: String,
-  },
-  OpenRouter {
-    address: String,
-    model: Option<String>,
-    key_file: String,
-  },
+#[derive(Debug, Clone, Copy)]
+enum Rung {
+  Agent,
   Caller,
 }
 
-/// One rung's answer.
+/// Every mode's chain, in its order.
+const CHAIN: [Rung; 2] = [Rung::Agent, Rung::Caller];
+
+/// The agent's answer.
 #[derive(Debug, Clone)]
-pub struct Reply {
-  pub text: String,
+struct Reply {
+  text: String,
+  /// The model that answered, where the answer names it.
+  model: Option<String>,
   /// Why the answer was cut at the token cap, where it was, so the text is the part it wrote.
-  pub cut: Option<String>,
-  pub prompt_tokens: Option<i64>,
-  pub output_tokens: Option<i64>,
-  pub first_token_ms: Option<i64>,
-  pub total_ms: i64,
+  cut: Option<String>,
+  prompt_tokens: Option<i64>,
+  output_tokens: Option<i64>,
+  first_token_ms: Option<i64>,
+  total_ms: i64,
 }
 
 impl Rung {
-  pub fn name(&self) -> &'static str {
+  fn name(self) -> &'static str {
     match self {
-      Rung::Vision { .. } => "vision",
-      Rung::OpenRouter { .. } => "openrouter",
+      Rung::Agent => "agent",
       Rung::Caller => "caller",
-    }
-  }
-
-  pub fn model(&self) -> Option<String> {
-    match self {
-      Rung::Vision { model, .. } => Some(model.clone()),
-      Rung::OpenRouter { model, .. } => model.clone(),
-      Rung::Caller => None,
     }
   }
 }
@@ -71,157 +58,81 @@ fn key_in(key_file: &str) -> Result<String, PathBuf> {
   }
 }
 
-/// The vision rung the settings name, or none where the settings name no `[vision]` section.
-pub fn vision_rung(settings: &Settings) -> Option<Rung> {
-  settings.vision.as_ref().map(|v| Rung::Vision {
-    address: v.address.clone(),
-    model: v.model.clone(),
-    key_file: v.key_file.clone(),
-  })
-}
-
-/// A look's chain.
-pub struct Chain {
-  pub rungs: Vec<Rung>,
-}
-
-impl Chain {
-  /// The chain of a look: the one backend its options name, else the settings' order; the caller last.
-  pub fn for_options(settings: &Settings, options: &Options) -> Chain {
-    let openrouter = |model: Option<String>| Rung::OpenRouter {
-      address: settings.hosted.openrouter.address.clone(),
-      model: model.or_else(|| settings.hosted.openrouter.model.clone()),
-      key_file: settings.hosted.openrouter.key_file.clone(),
-    };
-    let named = options.backend.as_deref().or(options.model.as_ref().map(|_| "openrouter"));
-    let mut rungs: Vec<Rung> = match named {
-      Some("vision") => vision_rung(settings).into_iter().collect(),
-      // A named rung stands though the settings switch it off, so the chain says why it was not asked.
-      Some(_) => vec![openrouter(options.model.clone())],
-      None => {
-        let mut rungs = vec![];
-        if let Some(rung) = vision_rung(settings) {
-          rungs.push(rung);
-        }
-        if settings.hosted.openrouter.enabled {
-          rungs.push(openrouter(None));
-        }
-        rungs
+/// Whether this rung takes the look at all, and why not where it does not.
+fn takes(
+  settings: &Settings,
+  rung: Rung,
+  mode: Mode,
+  options: &Options,
+  material: &Material,
+) -> Result<(), String> {
+  match rung {
+    Rung::Agent => {
+      takes_pictures(mode, material)?;
+      key_in(&settings.gateway.key_file)
+        .map(drop)
+        .map_err(|path| format!("no gateway key stands at {}", path.display()))
+    }
+    Rung::Caller => {
+      if !options.hand_off {
+        return Err("the look did not ask for the caller's hand-off".into());
       }
-    };
-    rungs.push(Rung::Caller);
-    Chain { rungs }
-  }
-
-  /// Whether this rung takes the look at all, and why not where it does not.
-  pub fn takes(
-    settings: &Settings,
-    rung: &Rung,
-    mode: Mode,
-    options: &Options,
-    material: &Material,
-  ) -> Result<(), String> {
-    match rung {
-      Rung::Vision { key_file, .. } => {
-        takes_pictures(mode, material)?;
-        key_in(key_file)
-          .map(drop)
-          .map_err(|path| format!("no vision key stands at {}", path.display()))
+      if mode == Mode::Watch
+        && let Some(seconds) = material.duration_s
+        && seconds > 30.0
+      {
+        return Err(format!("the caller's transport carries no {seconds:.0} s video"));
       }
-      Rung::OpenRouter {
-        key_file, model, ..
-      } => {
-        if !settings.hosted.openrouter.enabled {
-          return Err(OPENROUTER_OFF.into());
-        }
-        if model.is_none() {
-          return Err(OPENROUTER_UNNAMED.into());
-        }
-        key_in(key_file)
-          .map(drop)
-          .map_err(|path| format!("no OpenRouter key stands at {}", path.display()))
-      }
-      Rung::Caller => {
-        if !options.hand_off {
-          return Err("the look did not ask for the caller's hand-off".into());
-        }
-        if mode == Mode::Watch
-          && let Some(seconds) = material.duration_s
-          && seconds > 30.0
-        {
-          return Err(format!("the caller's transport carries no {seconds:.0} s video"));
-        }
-        Ok(())
-      }
+      Ok(())
     }
   }
+}
 
-  /// Walk the chain and answer from the first backend that does. Every rung is asked in its order: the
-  /// vision service first where the settings name one, then the hosted backends. A look waits on the
-  /// vision service's own queue to its end; a rung that cannot be reached, answers no 2xx or is refused
-  /// fails, and the next rung is asked.
-  pub async fn walk(
-    &self,
-    settings: &Settings,
-    mode: Mode,
-    options: &Options,
-    material: &Material,
-  ) -> Outcome {
-    let mut chain: Vec<ChainEntry> = Vec::new();
-    // A look naming the vision service where the settings name none says so, as a rung that was not asked.
-    if options.backend.as_deref() == Some("vision")
-      && !self.rungs.iter().any(|rung| matches!(rung, Rung::Vision { .. }))
-    {
-      chain.push(ChainEntry {
-        backend: "vision".into(),
-        model: None,
-        state: "skipped".into(),
-        reason: Some(VISION_UNNAMED.into()),
-        ms: 0,
-      });
+/// Walks the chain and answers from the first rung that does. The agent's answer is waited for however long it
+/// takes; a look the agent refuses or cannot answer goes to the next rung with the reason.
+pub async fn walk(settings: &Settings, mode: Mode, options: &Options, material: &Material) -> Outcome {
+  let mut chain: Vec<ChainEntry> = Vec::new();
+  for rung in CHAIN {
+    let started = std::time::Instant::now();
+    let (state, reason, reply) = match takes(settings, rung, mode, options, material) {
+      Err(why) => ("skipped", Some(why), None),
+      Ok(()) if matches!(rung, Rung::Caller) => {
+        ("handed-off", Some("the caller's own model takes this input".to_string()), None)
+      }
+      Ok(()) => match answer(&settings.gateway, mode, options, material)
+        .await
+        .and_then(|reply| shaped(reply, &options.format))
+      {
+        Ok(reply) => ("answered", reply.cut.clone(), Some(reply)),
+        Err(why) => ("failed", Some(why), None),
+      },
+    };
+    chain.push(ChainEntry {
+      backend: rung.name().into(),
+      model: reply.as_ref().and_then(|reply| reply.model.clone()),
+      state: state.into(),
+      reason,
+      ms: started.elapsed().as_millis() as i64,
+    });
+    if let Some(reply) = reply {
+      let format = answer_format(mode, &options.format);
+      return answered(chain, rung.name(), reply, material, format);
     }
-    for rung in &self.rungs {
-      let started = std::time::Instant::now();
-      let (state, reason, reply) = match Chain::takes(settings, rung, mode, options, material) {
-        Err(why) => ("skipped", Some(why), None),
-        Ok(()) if matches!(rung, Rung::Caller) => {
-          ("handed-off", Some("the caller's own model takes this input".to_string()), None)
-        }
-        Ok(()) => match answer(rung, mode, options, material)
-          .await
-          .and_then(|reply| shaped(reply, &options.format))
-        {
-          Ok(reply) => ("answered", reply.cut.clone(), Some(reply)),
-          Err(why) => ("failed", Some(why), None),
-        },
+    if state == "handed-off" {
+      return Outcome {
+        backend: Some(BackendRef {
+          name: rung.name().into(),
+          model: None,
+        }),
+        chain,
+        ..Outcome::default()
       };
-      chain.push(ChainEntry {
-        backend: rung.name().into(),
-        model: rung.model(),
-        state: state.into(),
-        reason,
-        ms: started.elapsed().as_millis() as i64,
-      });
-      if let Some(reply) = reply {
-        let format = answer_format(mode, &options.format);
-        return answered(chain, rung.name(), rung.model(), reply, material, format);
-      }
-      if state == "handed-off" {
-        return Outcome {
-          backend: Some(BackendRef {
-            name: "caller".into(),
-            model: None,
-          }),
-          chain,
-          ..Outcome::default()
-        };
-      }
     }
-    Outcome {
-      error: Some(ran_out(&chain)),
-      chain,
-      ..Outcome::default()
-    }
+  }
+  Outcome {
+    error: Some(ran_out(&chain)),
+    chain,
+    ..Outcome::default()
   }
 }
 
@@ -239,7 +150,6 @@ fn takes_pictures(mode: Mode, material: &Material) -> Result<(), String> {
 fn answered(
   chain: Vec<ChainEntry>,
   name: &str,
-  model: Option<String>,
   reply: Reply,
   material: &Material,
   format: String,
@@ -247,7 +157,7 @@ fn answered(
   Outcome {
     backend: Some(BackendRef {
       name: name.into(),
-      model,
+      model: reply.model,
     }),
     chain,
     answer: Some(Answer {
@@ -353,48 +263,45 @@ fn max_tokens(mode: Mode, options: &Options) -> i64 {
   }
 }
 
-async fn answer(rung: &Rung, mode: Mode, options: &Options, material: &Material) -> Result<Reply, String> {
-  // Each backend turns its thinking off through its own field; a model left thinking spends the token cap on
-  // the thought and is cut before it answers.
-  let (url, key_file, model, thinking_off) = match rung {
-    Rung::Vision {
-      address,
-      model,
-      key_file,
-    } => (
-      format!("{address}/chat/completions"),
-      key_file,
-      model,
-      ("chat_template_kwargs", serde_json::json!({"enable_thinking": false})),
-    ),
-    Rung::OpenRouter {
-      address,
-      model,
-      key_file,
-    } => (
-      format!("{address}/chat/completions"),
-      key_file,
-      model.as_ref().ok_or(OPENROUTER_UNNAMED)?,
-      ("reasoning", serde_json::json!({"enabled": false})),
-    ),
-    Rung::Caller => return Err("the caller rung answers nothing".into()),
-  };
-  let key = std::fs::read_to_string(expand(key_file))
-    .map_err(|e| format!("{}: {e}", expand(key_file).display()))?;
-  let key = key.trim().to_string();
+/// A client on the road to the gateway, and the address of `path` under its OpenAI routes.
+fn gateway_road(gateway: &Gateway, path: &str) -> Result<(reqwest::Client, String), String> {
+  let address = gateway.address.trim_end_matches('/');
+  let client = bmo_app_transport::apply(reqwest::Client::builder(), address)
+    .build()
+    .map_err(|why| format!("the gateway's client could not be built: {why}"))?;
+  Ok((client, format!("{address}/v1/{path}")))
+}
+
+/// The code and the sentence of a refusal in the OpenAI shape; a body holding none is told as it stands.
+fn refused(text: &str) -> (String, String) {
+  let value: serde_json::Value = serde_json::from_str(text).unwrap_or_default();
+  let error = &value["error"];
+  let code = error["code"].as_str().unwrap_or_default().to_string();
+  let said = error["message"]
+    .as_str()
+    .map_or_else(|| text.chars().take(300).collect(), str::to_owned);
+  (code, said)
+}
+
+async fn answer(
+  gateway: &Gateway,
+  mode: Mode,
+  options: &Options,
+  material: &Material,
+) -> Result<Reply, String> {
+  let key =
+    key_in(&gateway.key_file).map_err(|path| format!("no gateway key stands at {}", path.display()))?;
+  let (client, url) = gateway_road(gateway, "chat/completions")?;
   let cap = max_tokens(mode, options);
-  let mut body = serde_json::json!({
-    "model": model,
+  let body = serde_json::json!({
+    "model": AGENT_MODEL,
     "max_tokens": cap,
     "temperature": 0,
-    "timings_per_token": true,
     "messages": message(material),
   });
-  body[thinking_off.0] = thinking_off.1;
   let started = std::time::Instant::now();
-  // The vision service's own queue is waited for however long it reads: the call ends with its answer or
-  // its connection.
-  let resp = reqwest::Client::new()
+  // The answer is waited for however long it is in coming: the call ends with its answer or its connection.
+  let resp = client
     .post(&url)
     .bearer_auth(key)
     .json(&body)
@@ -404,7 +311,7 @@ async fn answer(rung: &Rung, mode: Mode, options: &Options, material: &Material)
   let status = resp.status();
   let text = resp.text().await.map_err(|e| e.to_string())?;
   if !status.is_success() {
-    return Err(format!("{status}: {}", text.chars().take(300).collect::<String>()));
+    return Err(format!("{status}: {}", refused(&text).1));
   }
   let value: serde_json::Value =
     serde_json::from_str(&text).map_err(|e| format!("the answer did not read: {e}"))?;
@@ -423,6 +330,7 @@ async fn answer(rung: &Rung, mode: Mode, options: &Options, material: &Material)
   let first = timings.and_then(|t| t.get("prompt_ms")).and_then(|v| v.as_f64()).map(|v| v as i64);
   Ok(Reply {
     text: content,
+    model: value["model"].as_str().map(str::to_owned),
     cut,
     prompt_tokens,
     output_tokens,
@@ -459,96 +367,56 @@ fn whole_answer(value: &serde_json::Value, cap: i64) -> Result<(String, Option<S
 
 /// The chains as `GET /modes` shows them: what each rung is and whether it stands now.
 pub async fn modes(settings: &Settings) -> Vec<ModeInfo> {
-  let mut out = Vec::new();
-  for mode in [Mode::See, Mode::Read, Mode::Watch] {
-    let chain = Chain::for_options(settings, &Options::default());
-    let mut rungs = Vec::new();
-    for rung in &chain.rungs {
-      let (state, reason) = standing(rung).await;
-      rungs.push(ChainRung {
-        name: rung.name().into(),
-        model: rung.model(),
-        state: state.into(),
-        reason,
-      });
-    }
-    out.push(ModeInfo {
-      mode: mode.as_str().into(),
-      chain: rungs,
+  let mut chain = Vec::new();
+  for rung in CHAIN {
+    let (state, reason, model) = match rung {
+      Rung::Agent => standing(&settings.gateway).await,
+      Rung::Caller => ("ready", None, None),
+    };
+    chain.push(ChainRung {
+      name: rung.name().into(),
+      model,
+      state: state.into(),
+      reason,
     });
   }
-  out
-}
-
-/// Whether one rung stands now, and why not where it does not.
-async fn standing(rung: &Rung) -> (&'static str, Option<String>) {
-  let no_key = |path: PathBuf| ("unconfigured", Some(format!("no key stands at {}", path.display())));
-  match rung {
-    Rung::Vision {
-      address,
-      model,
-      key_file,
-    } => match key_in(key_file) {
-      Ok(key) => match vision_models(address, &key).await {
-        Ok(listed) if listed.iter().any(|m| m == model) => ("ready", None),
-        Ok(_) => ("down", Some(format!("the vision service serves no model {model}"))),
-        Err(e) => ("down", Some(e)),
-      },
-      Err(path) => no_key(path),
-    },
-    Rung::OpenRouter { model: None, .. } => ("unconfigured", Some(OPENROUTER_UNNAMED.to_string())),
-    Rung::OpenRouter {
-      address, key_file, ..
-    } => match key_in(key_file) {
-      // The key's own record says whether it may spend: a key at a zero limit answers every call 403.
-      Ok(key) => match key_limit(address, &key).await {
-        Ok(Some(limit)) if limit <= 0.0 => {
-          ("unconfigured", Some("the key's spending limit is zero".to_string()))
-        }
-        _ => ("ready", None),
-      },
-      Err(path) => no_key(path),
-    },
-    Rung::Caller => ("ready", None),
-  }
-}
-
-/// The model ids the vision service lists at `GET {address}/models`, under its bearer key.
-async fn vision_models(address: &str, key: &str) -> Result<Vec<String>, String> {
-  let resp = reqwest::Client::new()
-    .get(format!("{address}/models"))
-    .bearer_auth(key)
-    .send()
-    .await
-    .map_err(|e| e.to_string())?;
-  if !resp.status().is_success() {
-    return Err(format!("the vision service answered {}", resp.status()));
-  }
-  let value: serde_json::Value = resp.json().await.map_err(|e| e.to_string())?;
-  let listed = value
-    .get("data")
-    .and_then(|d| d.as_array())
-    .map(|items| {
-      items
-        .iter()
-        .filter_map(|item| item.get("id").and_then(|id| id.as_str()).map(str::to_owned))
-        .collect()
+  [Mode::See, Mode::Read, Mode::Watch]
+    .into_iter()
+    .map(|mode| ModeInfo {
+      mode: mode.as_str().into(),
+      chain: chain.clone(),
     })
-    .unwrap_or_default();
-  Ok(listed)
+    .collect()
 }
 
-/// What OpenRouter says a key may spend, where it says anything.
-async fn key_limit(address: &str, key: &str) -> Result<Option<f64>, String> {
-  let resp = reqwest::Client::new()
-    .get(format!("{address}/key"))
-    .bearer_auth(key)
-    .send()
-    .await
-    .map_err(|e| e.to_string())?;
-  if !resp.status().is_success() {
-    return Err(format!("{}", resp.status()));
+/// Whether the agent stands now, why not where it does not, and the model that would answer.
+async fn standing(gateway: &Gateway) -> (&'static str, Option<String>, Option<String>) {
+  let key = match key_in(&gateway.key_file) {
+    Ok(key) => key,
+    Err(path) => return ("unconfigured", Some(format!("no key stands at {}", path.display())), None),
+  };
+  match asked_standing(gateway, &key).await {
+    Ok((status, text)) if status.is_success() => {
+      let value: serde_json::Value = serde_json::from_str(&text).unwrap_or_default();
+      ("ready", None, value["model"].as_str().map(str::to_owned))
+    }
+    Ok((status, text)) => {
+      let (code, said) = refused(&text);
+      if RESTING.contains(&code.as_str()) {
+        ("unconfigured", Some(said), None)
+      } else {
+        ("down", Some(format!("{status}: {said}")), None)
+      }
+    }
+    Err(why) => ("down", Some(why), None),
   }
-  let value: serde_json::Value = resp.json().await.map_err(|e| e.to_string())?;
-  Ok(value.get("data").and_then(|d| d.get("limit")).and_then(|l| l.as_f64()))
+}
+
+/// What the gateway answers of the agent: the status and the body.
+async fn asked_standing(gateway: &Gateway, key: &str) -> Result<(reqwest::StatusCode, String), String> {
+  let (client, url) = gateway_road(gateway, &format!("models/{AGENT_MODEL}"))?;
+  let resp = client.get(&url).bearer_auth(key).send().await.map_err(|e| format!("{url}: {e}"))?;
+  let status = resp.status();
+  let text = resp.text().await.map_err(|e| e.to_string())?;
+  Ok((status, text))
 }

@@ -1,5 +1,5 @@
-//! The service's settings: where it listens, where its store stands, the vision service it asks, the
-//! hosted backends' keys and the road to the speech node (`docs/engines.md`, 「Where the vision unit
+//! The service's settings: where it listens, where its store stands, the model gateway it asks and
+//! the road to the speech node (`docs/engines.md`, 「Where the vision unit
 //! stands」).
 
 use std::ffi::OsString;
@@ -13,9 +13,7 @@ pub struct Settings {
   pub root: String,
   pub token_file: String,
   #[serde(default)]
-  pub vision: Option<Vision>,
-  #[serde(default)]
-  pub hosted: Hosted,
+  pub gateway: Gateway,
   #[serde(default)]
   pub speech: Speech,
   #[serde(default)]
@@ -24,56 +22,33 @@ pub struct Settings {
   pub gate: Gate,
 }
 
-/// The vision service the settings name: the base address its API answers on through `/v1`, the model it
-/// serves, and the file its bearer key stands in. None is named by default: with no `[vision]` section the
-/// chain starts at the hosted backends, and a section present must carry all three of these keys.
+/// The model gateway every picture is asked of: its base address, the OpenAI routes under `/v1`, and the file
+/// its own key stands in.
 #[derive(Debug, Clone, Deserialize)]
-pub struct Vision {
+pub struct Gateway {
+  #[serde(default = "default_gateway_address")]
   pub address: String,
-  pub model: String,
+  #[serde(default = "default_gateway_key")]
   pub key_file: String,
-}
-
-#[derive(Debug, Clone, Default, Deserialize)]
-pub struct Hosted {
-  #[serde(default)]
-  pub openrouter: OpenRouter,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-pub struct OpenRouter {
-  #[serde(default = "yes")]
-  pub enabled: bool,
-  /// The API's base address, the chat and key routes below it.
-  #[serde(default = "default_openrouter_address")]
-  pub address: String,
-  #[serde(default = "default_openrouter_key")]
-  pub key_file: String,
-  /// The model a look is asked of. None is named by default: an enabled OpenRouter rung without one stops the
-  /// start (`Settings::load`).
-  #[serde(default)]
-  pub model: Option<String>,
 }
 
 fn yes() -> bool {
   true
 }
 
-fn default_openrouter_address() -> String {
-  "https://openrouter.ai/api/v1".into()
+fn default_gateway_address() -> String {
+  "http://127.0.0.1:18030".into()
 }
 
-fn default_openrouter_key() -> String {
-  "~/.local/share/bmo/data/env/openrouter.key".into()
+fn default_gateway_key() -> String {
+  "~/.local/share/bmo/data/env/llm-gateway.key".into()
 }
 
-impl Default for OpenRouter {
+impl Default for Gateway {
   fn default() -> Self {
-    OpenRouter {
-      enabled: true,
-      address: default_openrouter_address(),
-      key_file: default_openrouter_key(),
-      model: None,
+    Gateway {
+      address: default_gateway_address(),
+      key_file: default_gateway_key(),
     }
   }
 }
@@ -215,8 +190,8 @@ pub fn expand(path: &str) -> PathBuf {
 
 impl Settings {
   /// The settings file `named`, else the one the environment names in `BMO_EYE_SETTINGS`, else the service's own
-  /// under the data root `BMO_DATA_DIR` names. A file that does not stand, a data root named nowhere, a missing `listen`, `root` or
-  /// `token_file`, and a backend switched on with no model each stop the load, naming what is missing.
+  /// under the data root `BMO_DATA_DIR` names. A file that does not stand, a data root named nowhere and a missing
+  /// `listen`, `root` or `token_file` each stop the load, naming what is missing.
   pub fn load(named: Option<PathBuf>) -> Result<Settings, String> {
     let named = named.map(OsString::from).or_else(|| std::env::var_os("BMO_EYE_SETTINGS"));
     Settings::read(&Settings::path(named, std::env::var_os("BMO_DATA_DIR"))?)
@@ -238,20 +213,7 @@ impl Settings {
   }
 
   pub fn parse(text: &str) -> Result<Settings, String> {
-    let settings: Settings = toml::from_str(text).map_err(|e| e.to_string())?;
-    settings.complete()?;
-    Ok(settings)
-  }
-
-  /// Whether every backend switched on names the model it is asked with.
-  fn complete(&self) -> Result<(), String> {
-    if self.hosted.openrouter.enabled && self.hosted.openrouter.model.is_none() {
-      return Err(
-        "hosted.openrouter.model is not set; name the model, or set hosted.openrouter.enabled = false"
-          .into(),
-      );
-    }
-    Ok(())
+    toml::from_str(text).map_err(|e| e.to_string())
   }
 
   pub fn root(&self) -> PathBuf {

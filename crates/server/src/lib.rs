@@ -1,5 +1,5 @@
-//! The vision unit's server: its routes, its store, the chain over the vision service and the hosted
-//! backends, the media a look is made of, the question put into English, and the tool's answer to a call of the tool host's
+//! The vision unit's server: its routes, its store, the chain over the picture reader and the caller,
+//! the media a look is made of, the question put into English, and the tool's answer to a call of the tool host's
 //! (`docs/api.md`, `docs/modes.md`, `docs/plan.md`).
 
 pub mod admission;

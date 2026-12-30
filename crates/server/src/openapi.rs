@@ -26,8 +26,8 @@ fn generator(definitions_path: &'static str) -> SchemaGenerator {
 }
 
 const DESCRIPTION: &str = "The vision unit's server: one request and one answer shape over three modes (see, watch, \
-  read), each with its own chain of backends. A look is a question put to a set of sources; the server holds no \
-  model and no card, asks its chain over the vision service and the hosted backends, and records in the look what \
+  read), each with a chain of rungs. A look is a question put to a set of sources; the server holds no \
+  model and no card, asks its chain, the agent agency keeps for reading pictures and then the caller, and records in the look what \
   every rung of that chain did. Bodies are JSON with camelCase keys; instants are integers of epoch milliseconds \
   ending in `At` and spans are milliseconds ending in `Ms`. A list is a page of `items` with a `more` flag, the \
   next page asked with the last item's `id` as `after`. Every failure is a non-2xx status in the common error \
@@ -298,7 +298,7 @@ fn routes(generator: &mut SchemaGenerator) -> Vec<Route> {
       method: "get",
       path: "/modes",
       id: "getModes",
-      summary: "The three modes as they stand, each with the chain it asks in order and every backend's state.",
+      summary: "The three modes as they stand, each with the chain it asks in order and every rung's state.",
       parameters: Vec::new(),
       body: None,
       answers: vec![(

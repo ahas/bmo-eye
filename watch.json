@@ -29,15 +29,6 @@
       "type": "boolean",
       "description": "Whether what is said in the video is read as well as what is shown.",
       "default": true
-    },
-    "backend": {
-      "type": "string",
-      "enum": ["vision", "openrouter"],
-      "description": "The one backend that reads the video's frames: the platform's vision service, or OpenRouter. No other backend is asked in its place. Left out, the settings' order is followed."
-    },
-    "model": {
-      "type": "string",
-      "description": "The OpenRouter model that reads the video's frames, as an id such as qwen/qwen3.7-flash, in place of the settings' one. Named without backend it asks OpenRouter alone; with backend vision it is refused, since the vision service's model is set in the settings."
     }
   }
 }

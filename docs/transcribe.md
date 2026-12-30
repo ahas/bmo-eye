@@ -133,7 +133,9 @@ never failed by them: a page of nothing but a seal is a page that was read.
 
 ### The engines a page is shown to
 
-A page is shown to the one vision service the settings' `[vision]` section names. Every document thread
+This route asks its engines itself: a page is shown to the one vision service the settings' `[vision]` section
+names (`address` with its `/v1`, `model`, `key_file`), and the hosted backend is the one `[hosted.openrouter]`
+names; the unit's own looks read neither section, and a new install writes neither. Every document thread
 asks it at once; its nodes and its queue are the service's own. The hosted backend is never asked in the
 ordinary ways: these documents carry names, signatures and seals and its words would leave the machine,
 so it is the last way of a page and only under `--allow-hosted`.

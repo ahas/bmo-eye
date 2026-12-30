@@ -21,7 +21,7 @@ use eye_server::tool::{
 #[command(
   name = "bmo-eye",
   version = eye_server::VERSION,
-  about = "The vision unit: see, read and watch, through a vision service and hosted backends"
+  about = "The vision unit: see, read and watch, through the agent agency keeps for reading pictures"
 )]
 struct Cli {
   #[command(subcommand)]
@@ -107,12 +107,6 @@ struct Put {
   json: bool,
   #[arg(long)]
   no_tables: bool,
-  /// The one backend asked, `vision` or `openrouter`; unset, the settings' chain is walked.
-  #[arg(long)]
-  backend: Option<String>,
-  /// The OpenRouter model asked; named alone, it asks OpenRouter.
-  #[arg(long)]
-  model: Option<String>,
 }
 
 /// A `read` verb's arguments: the image verb's own, with the longest transcription a page may run to.
@@ -144,12 +138,6 @@ struct Watching {
   wait: i64,
   #[arg(long)]
   json: bool,
-  /// The one backend asked, `vision` or `openrouter`; unset, the settings' chain is walked.
-  #[arg(long)]
-  backend: Option<String>,
-  /// The OpenRouter model asked; named alone, it asks OpenRouter.
-  #[arg(long)]
-  model: Option<String>,
 }
 
 // One of the vision unit's sub-verbs, answered as its own exit: the same verb the eye group's first-class
@@ -275,8 +263,6 @@ async fn command(step: Eye) -> Result<(), String> {
           start_s: w.start,
           end_s: w.end,
           speech: Some(!w.no_speech),
-          backend: w.backend,
-          model: w.model,
           ..NewOptions::default()
         },
         labels: Default::default(),
@@ -343,8 +329,6 @@ async fn put(
   // Each sub-verb asks only the options its mode holds (`docs/api.md`, 「Modes」).
   let every_mode = NewOptions {
     format: Some(p.format.clone()),
-    backend: p.backend.clone(),
-    model: p.model.clone(),
     ..NewOptions::default()
   };
   let look = NewLook {

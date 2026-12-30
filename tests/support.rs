@@ -39,13 +39,15 @@ impl Drop for Scratch {
   }
 }
 
-/// The settings of a service whose store stands in `dir`, no backend switched on and every other key at its
-/// default.
+/// The settings of a service whose store stands in `dir`, with a gateway it holds no key of, so nothing is asked,
+/// and every other key at its default.
 pub(crate) fn settings_at(dir: &Path) -> Settings {
   Settings::parse(&format!(
-    "listen = \"127.0.0.1:0\"\nroot = {root:?}\ntoken_file = {token:?}\n[hosted.openrouter]\nenabled = false\n",
+    "listen = \"127.0.0.1:0\"\nroot = {root:?}\ntoken_file = {token:?}\n[gateway]\naddress = \"http://127.0.0.1:9\"\n\
+     key_file = {key:?}\n",
     root = dir.to_string_lossy(),
     token = dir.join("token").to_string_lossy(),
+    key = dir.join("gateway.key").to_string_lossy(),
   ))
   .unwrap()
 }

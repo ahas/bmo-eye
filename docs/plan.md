@@ -1,24 +1,24 @@
 # The plan, and what of it stands
 
-The vision unit holds no model of its own: the pictures are read by the vision service its settings name and
-by hosted backends. This document states what stands now.
+The vision unit holds no model of its own: the pictures are read by the agent agency keeps for
+reading them. This document states what stands now.
 
 ## What stands
 
 | Part | Where it stands |
 |---|---|
 | the API | `docs/api.md` and the `docs/openapi.json` its own types generate, served by `bmo-eye` on the operations machine at `127.0.0.1:7435` |
-| the modes and their chains | `docs/modes.md`, one chain per mode over the same vision service and hosted backends |
-| the engines it looks through | `docs/engines.md`: the vision service, and the speech node's CPU for speech |
-| the server | `crates/server`, the binary `bmo-eye`, with the store, the chain and its backends |
+| the modes and their chains | `docs/modes.md`, one chain per mode over the same agent |
+| the engines it looks through | `docs/engines.md`: the picture reader, and the speech node's CPU for speech |
+| the server | `crates/server`, the binary `bmo-eye`, with the store and the chain |
 | the client | `crates/client`, the types and the HTTP client the command and the tests use |
 | the command | `bmo see`, `bmo read`, `bmo watch`, and `bmo eye looks`, `bmo eye look`, `bmo eye modes` |
 | the unit | `bmo-eye.service` on the operations machine, enabled, its health `bmo-eye health` |
 | the tools | `eye/see`, `eye/read` and `eye/watch`, placed with the tool host by the deployment, and the one line `eye.when` in every agent's brain that says when to reach for them (`deploy/brain-holder.toml`) |
 | the chat line | the chat agent's image note reads the picture through `bmo see` (agency `prompts/agents/chat/manual.md`) |
-| the tests | `tests/api.rs`, a module of the one test target `tests/main.rs`: a stand-in vision service and the routes walked against it |
+| the tests | `tests/api.rs`, a module of the one test target `tests/main.rs`: a stand-in model gateway and the routes walked against it |
 
-The server holds no weights, no card and no VRAM: a look is answered by the vision service or a hosted backend, and the vision
+The server holds no weights, no card and no VRAM: a look is answered by the picture reader's model, and the vision
 unit's own cost is a request on the network and an ffmpeg process for a video.
 
 ## The tool
@@ -29,16 +29,16 @@ answer is the look as `eye/see`, `eye/read` and `eye/watch` carry it.
 
 | Entry | Takes | Answers |
 |---|---|---|
-| `eye/see` | `path`, `question`, `backend`, `model` | the look: the answer's text, the backend that answered and what it cost |
-| `eye/read` | `path`, `question`, `pages`, `maxTokens`, `backend`, `model` | the look: the transcription page by page |
-| `eye/watch` | `path`, `question`, `fps`, `maxFrames`, `speech`, `backend`, `model` | the look: the answer, its frames and its speech |
+| `eye/see` | `path`, `question` | the look: the answer's text, the backend that answered and what it cost |
+| `eye/read` | `path`, `question`, `pages`, `maxTokens` | the look: the transcription page by page |
+| `eye/watch` | `path`, `question`, `fps`, `maxFrames`, `speech` | the look: the answer, its frames and its speech |
 
 Each entry names its source where the call is made, and a source of this machine is judged there against the
 ground of the account the call acts for before any look is asked (`docs/api.md`, 「What a caller asks」); a
 handed-off look's picture is opened by that same ground, and no path is opened twice by two hands.
 
 A run whose session record says its model reads the mode's material asks `eye/see` and `eye/read` for the
-hand-off, and a look no backend answers comes back to it as its material, the question and every rung's
+hand-off, and a look the agent does not answer comes back to it as its material, the question and every rung's
 reason, so the agent looks itself; a call from a shell or a schedule, one from a run on a text-only model,
 and every `eye/watch` call, answers such a look as an error (`docs/api.md`, 「Handing the input to the
 caller」).
@@ -62,15 +62,11 @@ One binary, `bmo-eye`, a Rust workspace at this repository's root.
 - **The store** is SQLite in `~/.local/share/bmo/data/eye/`: looks, uploads and the event table. An upload's
   bytes stand in the same folder, named by its id.
 - **The chain** is code, not configuration: each mode's chain is the list `docs/modes.md` states, and each
-  rung answers whether it takes the look and what it answers. A backend that is not configured shows as
-  `unconfigured` and is skipped.
-- **The vision backend** stands where the settings' `[vision]` section names the service's address, model and
-  key file; none is named by default. A look is sent to that one address, and which node behind it answers, and
-  how the look is queued among them, is the service's own (`docs/modes.md`). It sends the pictures as
-  `data:` URLs with thinking off.
+  rung answers whether it takes the look and what it answers. A rung that is not set up shows as `unconfigured`.
+- **The picture reader** is asked through the model gateway as `agent:picture-reader` (`docs/engines.md`); the
+  pictures go as `data:` URLs.
 - **The video path** is ffmpeg on the service's machine for frames and audio, and the speech node's CPU whisper, reached
   through the jake hub's control API, for the speech. Neither touches a card.
-- **The hosted backends** are called by the service itself: OpenRouter with the key the data root holds.
 
 ## The command
 
@@ -94,7 +90,7 @@ it — the account's own ground, and a step whose ground cannot be read is refus
 address opens no folder and is answered with no ground, as `docs/api.md`, 「What a caller asks」 states.
 
 `--json` prints the member or the page exactly as the API answers it; `--format`, `--fps`, `--max-frames`,
-`--pages`, `--language`, `--max-tokens`, `--backend` and `--model` carry the mode's options; every verb takes the
+`--pages`, `--language`, `--max-tokens` carry the mode's options; every verb takes the
 last two. `--max-tokens` is `read`'s alone, and bounds one page's answer: 4096 where it is left out, 8192 at most. A
 verb waits for its look to end and prints it then; `--wait 0` prints the look as it stands at once instead. A look
 that ended `failed` exits non-zero with the reason.

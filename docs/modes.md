@@ -1,38 +1,29 @@
 # The three modes and their chains
 
 bmo-eye reads an image, a document or a video and answers a question about it. One mode names what is read,
-and each mode has its own chain of backends. The request and answer shape is the same for all of them
+and each mode has a chain of rungs. The request and answer shape is the same for all of them
 (`docs/api.md`).
 
 | Mode | CLI | Reads | The engine it is answered by |
 |---|---|---|---|
-| `see` | `bmo see` | images: photos, screenshots, charts, several at once | the vision service, else a hosted backend |
-| `read` | `bmo read` | documents: scans, PDFs, pages of text and tables | the vision service, else a hosted backend |
-| `watch` | `bmo watch` | video: a file, a video or video-page URL, YouTube included; scenes, on-screen text, speech | the vision service for the frames, else a hosted backend; the speech node's CPU for the speech |
+| `see` | `bmo see` | images: photos, screenshots, charts, several at once | the picture reader |
+| `read` | `bmo read` | documents: scans, PDFs, pages of text and tables | the picture reader |
+| `watch` | `bmo watch` | video: a file, a video or video-page URL, YouTube included; scenes, on-screen text, speech | the picture reader for the frames; the speech node's CPU for the speech |
 
-The engines are `docs/engines.md`. No mode has a model of its own: every mode reaches the vision service the
-settings name and the hosted backends, and the vision unit itself holds no weights and no card.
+The engines are `docs/engines.md`. No mode has a model of its own: every mode asks the agent agency keeps for
+reading pictures, and the vision unit itself holds no weights and no card.
 
 ## The rule every mode follows
 
-- **The chain is the vision service where the settings name one, then OpenRouter where
-  `hosted.openrouter.enabled` is on, then
-  the caller.** It is asked in order, and the first backend that answers answers the look. A rung that cannot be
-  reached, that answers no 2xx, or that fails, is recorded and the next is asked. The look's `chain` is the whole
+- **The chain is the agent, then the caller.** The first rung that answers answers the look. An agent that
+  cannot be reached, that refuses, or that fails, is recorded with the reason. The look's `chain` is the whole
   attempt (`docs/api.md`, 「The chain report」).
-- **A look that names a backend asks that one alone,** then the caller. `backend: vision` asks the vision service
-  the settings name; `backend: openrouter`, or a `model` named alone, asks OpenRouter, for that model or else the
-  settings' one. A named backend the settings do not offer is `skipped` with its reason, and nothing stands in
-  for it.
-- **The vision service is one address and places the look itself.** The unit names no node and keeps no pool: a
-  look is sent to the service, which queues it however long it reads and answers when it is done. With no
-  `[vision]` section named the chain starts at the hosted backends.
 - **The pictures a look sends bound what it is answered from:** a few images in a `see` or `read`, a handful of
   frames in a `watch`.
 - **An answer cut at its token cap is kept where it wrote words.** The text written is the answer, marked
   `truncated`, and its rung is `answered` with the cap as its reason; under `format: json` only a cut answer
-  that still reads as a JSON document is kept. A backend that writes no words at all, or that ends for any
-  other reason, has failed its rung, and the next is asked.
+  that still reads as a JSON document is kept. An answer with no words at all, or one that ends for any
+  other reason, has failed its rung.
 - **The caller's own model is the last rung,** and only when the look's `handOff` says it takes the input
   natively. That rung does not answer: it hands the source to the caller, which looks itself. A look that
   does not ask for it ends `failed` with every rung's reason where nothing else answered.
@@ -55,15 +46,14 @@ are the same input; what differs is the question.
 **The question,** where absent, is "Describe what this picture shows."
 
 **What it takes.** PNG, JPEG and WebP, up to 20 MiB each; an animated image is read at its first frame. The
-image is sent as it stands, base64 as one `data:` URL part; what the backend makes of its size is its own.
+image is sent as it stands, base64 as one `data:` URL part; what the model makes of its size is its own.
 
 **The chain**
 
-| Order | Backend | Answers |
+| Order | Rung | Answers |
 |---|---|---|
-| 1 | `vision`, the service the settings name | the answer, from the service's model |
-| 2 | `openrouter` | the answer, from the model the settings name |
-| 3 | `caller` | hands the images over |
+| 1 | `agent`, the picture reader | the answer |
+| 2 | `caller` | hands the images over |
 
 **What it answers with.** A sentence or a few, in the language of the question; code, numbers and names as
 they stand in the picture.
@@ -81,15 +71,14 @@ page shows.
 
 **The chain**
 
-| Order | Backend | Answers |
+| Order | Rung | Answers |
 |---|---|---|
-| 1 | `vision`, the service the settings name | the transcription |
-| 2 | `openrouter` | the transcription |
-| 3 | `caller` | hands the pages over |
+| 1 | `agent`, the picture reader | the transcription |
+| 2 | `caller` | hands the pages over |
 
 **What it answers with.** The page's text, top to bottom, with its headings and list marks. A table comes
 back as a markdown table. `pages` carries one entry per page read. The transcription's accuracy is the
-vision service's model's.
+picture reader's model's.
 
 **The answer's room.** A page's transcription is answered in up to 4096 tokens, enough for a dense page of a
 table or a list; `maxTokens` bounds it per look to 8192 at most. Where a page still reaches the cap, the text
@@ -97,13 +86,13 @@ it wrote is kept, marked `truncated` on the answer or on that page's `pages` ent
 to the look.
 
 **A hard page is the mode's limit.** A dense page, a folded page, handwriting or a phone photo of a page is
-read worse than a clean scan, and how much worse is the model the vision service serves. The mode
+read worse than a clean scan, and how much worse is the picture reader's model. The mode
 answers anyway, and the caller reads what came back; it never answers with an empty transcript in place of
 one, and a page it could not read is answered as a failed rung with the reason.
 
 ## watch: video
 
-A video is read as frames and as speech. The frames go to the chain's first backend as pictures; the speech
+A video is read as frames and as speech. The frames go to the picture reader as pictures; the speech
 goes to the speech node's CPU and comes back as a transcript; the answer is written from both.
 
 **The question,** where absent, is "Say what this video shows and what it reports."
@@ -129,7 +118,7 @@ goes to the speech node's CPU and comes back as a transcript; the answer is writ
 `fps` would take more than `maxFrames`, frames are taken evenly across the span instead, and `frames.fps`
 reports the rate that was used. A frame is a JPEG at its own size, at most 1280 pixels on its long edge.
 
-**The frame budget bounds the look.** Each frame is a picture the backend reads, so a minute of video is
+**The frame budget bounds the look.** Each frame is a picture the model reads, so a minute of video is
 answered from a dozen frames, not sixty: the default `maxFrames` is 12. `frames.count` and `frames.fps` say
 what was actually sent; `frames.tokensPerFrame` is null.
 
@@ -143,11 +132,10 @@ said as well as on what was shown; the transcript itself stands in the video's l
 
 **The chain**
 
-| Order | Backend | Answers |
+| Order | Rung | Answers |
 |---|---|---|
-| 1 | `vision`, the service the settings name | the answer, from the frames and the transcript |
-| 2 | `openrouter` | the answer, from the frames and the transcript, from the model the settings name |
-| 3 | `caller` | hands the source over, for a video a caller's own model takes |
+| 1 | `agent`, the picture reader | the answer, from the frames and the transcript |
+| 2 | `caller` | hands the source over, for a video a caller's own model takes |
 
 - **The `caller` rung is skipped for any video over 30 seconds** or any source the caller's transport cannot
   carry.

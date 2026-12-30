@@ -4,6 +4,7 @@
 use bmo_app_testing::Account as StandInAccount;
 use std::sync::{Arc, Mutex};
 
+use axum::http::{HeaderMap, StatusCode};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use base64::Engine as _;
@@ -21,38 +22,41 @@ type Reply = Arc<dyn Fn(&Value) -> Value + Send + Sync>;
 /// The requests a stand-in was sent, in order.
 type Received = Arc<Mutex<Vec<Value>>>;
 
-/// The model the harness's vision service serves.
-const VISION_MODEL: &str = "qwen4-35b-a3b-compact";
+/// The model the stand-in gateway's answers name.
+const ANSWERING: &str = "stand-in-model";
 
-/// A stand-in for one chat backend, the vision service or OpenRouter: it answers every chat with what
-/// `reply` makes of it, answers `/v1/models` with the model it serves, and keeps every request.
+/// A stand-in model gateway: it answers every chat with what `reply` makes of it, names `ANSWERING` as the model
+/// that did, answers the agent's standing, and keeps every request.
 async fn stand_in(reply: Reply) -> (String, Received) {
-  stand_in_serving(reply, &[VISION_MODEL]).await
-}
-
-/// A stand-in whose `/v1/models` lists exactly the model ids given.
-async fn stand_in_serving(reply: Reply, models: &[&str]) -> (String, Received) {
   let received: Received = Arc::default();
   let kept = received.clone();
-  let listed: Vec<Value> = models.iter().map(|id| serde_json::json!({"id": id})).collect();
-  let chat = post(move |Json(body): Json<Value>| {
-    let answer = reply(&body);
+  let chat = post(move |headers: HeaderMap, Json(body): Json<Value>| {
+    let mut answer = reply(&body);
+    answer["model"] = ANSWERING.into();
+    let own_engine = headers.contains_key("x-bmo-own-engine");
+    assert!(!own_engine, "a look follows the agent's fallbacks");
     kept.lock().unwrap().push(body);
     async move { Json(answer) }
   });
-  let listed = Arc::new(listed);
-  let models = {
-    let listed = listed.clone();
-    get(move || {
-      let listed = listed.clone();
-      async move { Json(serde_json::json!({"data": &*listed})) }
-    })
+  let standing = get(|| async { Json(serde_json::json!({"provider": "p", "model": ANSWERING})) });
+  let router = Router::new()
+    .route("/v1/chat/completions", chat)
+    .route("/v1/models/agent:picture-reader", standing);
+  (serve(router).await, received)
+}
+
+/// A stand-in gateway whose agent gives no answer: every route answers `status` with the refusal of `code`.
+async fn refusing(status: StatusCode, code: &'static str, said: &'static str) -> String {
+  let refusal = move || async move {
+    (
+      status,
+      Json(serde_json::json!({"error": {"message": said, "type": "api_error", "code": code}})),
+    )
   };
   let router = Router::new()
-    .route("/v1/chat/completions", chat.clone())
-    .route("/chat/completions", chat)
-    .route("/v1/models", models);
-  (serve(router).await, received)
+    .route("/v1/chat/completions", post(refusal))
+    .route("/v1/models/agent:picture-reader", get(refusal));
+  serve(router).await
 }
 
 /// A reply that counts the pictures it was sent, as the vision service's timing block reports them.
@@ -77,13 +81,11 @@ fn chat(content: &str, finish_reason: &str) -> Reply {
   Arc::new(move |_| answer.clone())
 }
 
-/// A service whose chain is the stand-in vision service where one is named, then a stand-in OpenRouter
-/// where one is given.
+/// A service over a stand-in gateway, or one it holds no key of.
 pub(crate) struct Service {
   pub(crate) base: String,
   pub(crate) token: String,
   pub(crate) dir: std::path::PathBuf,
-  openrouter: Option<Received>,
   /// Takes the service's folder away with it.
   _scratch: Scratch,
 }
@@ -94,42 +96,28 @@ impl Service {
   }
 }
 
-/// A service over one stand-in vision service answering `reply`, with what it is sent kept.
-pub(crate) async fn service_vision(reply: Reply) -> (Service, Received) {
+/// A service over one stand-in gateway answering `reply`, with what it is sent kept.
+pub(crate) async fn service_asking(reply: Reply) -> (Service, Received) {
   let (address, received) = stand_in(reply).await;
-  (service_on(Some(address), None, None).await, received)
+  (service_on(Some(address), None).await, received)
 }
 
-/// A service over one stand-in vision service answering `reply`, with the ffmpeg program the look runs set
-/// to the one named.
+/// A service over one stand-in gateway answering `reply`, with the ffmpeg program the look runs set to the one
+/// named.
 pub(crate) async fn service_running(reply: Reply, ffmpeg: &str) -> Service {
   let (address, _) = stand_in(reply).await;
-  service_built(Some(address), None, None, Some(ffmpeg), None).await
+  service_built(Some(address), None, Some(ffmpeg), None).await
 }
 
-/// A service whose vision service stands at an address nothing answers on, for as long as the socket is held.
-async fn service_with_vision_nobody_answers() -> (Service, tokio::net::TcpSocket) {
-  let (socket, address) = silent();
-  (service_on(Some(address), None, None).await, socket)
+async fn service_on(gateway: Option<String>, gate: Option<String>) -> Service {
+  service_built(gateway, gate, None, None).await
 }
 
-/// A service with no backend set up at all: the settings name no vision service and no OpenRouter.
-async fn service_without_backends() -> Service {
-  service_built(None, None, None, None, None).await
-}
-
-/// A service over the vision service standing at `address` (`None` where the settings name
-/// no `[vision]` section), so a test can stand one up itself and still share the rest of the harness.
-async fn service_on(vision: Option<String>, openrouter: Option<Reply>, gate: Option<String>) -> Service {
-  service_built(vision, openrouter, gate, None, None).await
-}
-
-/// A service over the settings as given: the vision service at `address`, a stand-in OpenRouter where one
-/// is given, the gate at `gate`, the ffmpeg program the look runs set to the one named, and speech read through
-/// the hub at `hub`, turned off where none is given.
+/// A service over the settings as given: the model gateway at `gateway` under a key of its own (`None` for a
+/// service holding no key), the gate at `gate`, the ffmpeg program the look runs set to the one named, and speech
+/// read through the hub at `hub`, turned off where none is given.
 async fn service_built(
-  vision: Option<String>,
-  openrouter: Option<Reply>,
+  gateway: Option<String>,
   gate: Option<String>,
   ffmpeg: Option<&str>,
   hub: Option<String>,
@@ -159,28 +147,10 @@ async fn service_built(
   if let Some(program) = ffmpeg {
     settings.media.ffmpeg = program.to_string();
   }
-  if let Some(address) = vision {
-    let key = dir.join("vision.key");
-    std::fs::write(&key, "test-key").unwrap();
-    settings.vision = Some(eye_server::config::Vision {
-      address: format!("{address}/v1"),
-      model: VISION_MODEL.into(),
-      key_file: key.to_string_lossy().to_string(),
-    });
+  if let Some(address) = gateway {
+    std::fs::write(&settings.gateway.key_file, "test-key").unwrap();
+    settings.gateway.address = address;
   }
-  settings.hosted.openrouter.enabled = openrouter.is_some();
-  let openrouter = match openrouter {
-    Some(reply) => {
-      let (address, received) = stand_in(reply).await;
-      let key = dir.join("openrouter.key");
-      std::fs::write(&key, "test-key").unwrap();
-      settings.hosted.openrouter.address = address;
-      settings.hosted.openrouter.key_file = key.to_string_lossy().to_string();
-      settings.hosted.openrouter.model = Some("qwen/qwen3.7-flash".into());
-      Some(received)
-    }
-    None => None,
-  };
   settings.speech.enabled = hub.is_some();
   if let Some(hub) = hub {
     let env = dir.join("hub.env");
@@ -209,13 +179,12 @@ async fn service_built(
     base: serve(router).await,
     token,
     dir,
-    openrouter,
     _scratch: base,
   }
 }
 
 async fn service() -> Service {
-  service_vision(counting()).await.0
+  service_asking(counting()).await.0
 }
 
 /// One `see` look at one picture, with the options given, held until it ends.
@@ -274,7 +243,9 @@ async fn a_look_walks_its_chain_and_records_every_rung() {
     .await
     .unwrap();
   assert_eq!(look.state, "done", "{:?}", look.error);
-  assert_eq!(look.backend.as_ref().unwrap().name, "vision");
+  assert_eq!(look.backend.as_ref().unwrap().name, "agent");
+  assert_eq!(look.backend.as_ref().unwrap().model.as_deref(), Some(ANSWERING));
+  assert_eq!(look.chain[0].model.as_deref(), Some(ANSWERING));
   assert_eq!(look.chain[0].state, "answered");
   assert!(look.answer.unwrap().text.contains("1 pictures"));
   assert_eq!(look.usage.prompt_tokens, Some(307));
@@ -470,14 +441,6 @@ fn options_outside_a_modes_shape_are_refused_and_unset_ones_run_with_their_defau
     (Mode::Read, r#"{"language": "not a tag"}"#, "BCP"),
     (Mode::Read, r#"{"maxTokens": 0}"#, "maxTokens"),
     (Mode::Read, r#"{"maxTokens": 8193}"#, "maxTokens"),
-    (Mode::See, r#"{"backend": "elsewhere"}"#, "backend is vision or openrouter"),
-    (Mode::See, r#"{"model": ""}"#, "model is an OpenRouter model id"),
-    (Mode::See, r#"{"model": "qwen/a model"}"#, "model is an OpenRouter model id"),
-    (
-      Mode::See,
-      r#"{"backend": "vision", "model": "qwen/qwen3.7-flash"}"#,
-      "set in the settings",
-    ),
   ] {
     let asked: NewOptions = serde_json::from_str(options).unwrap();
     let why = asked.refusal_for(mode).unwrap_or_default();
@@ -530,9 +493,9 @@ async fn a_mode_refuses_what_it_does_not_read() {
   assert!(client.look(upload.id).await.is_err());
 }
 
-/// The modes of a service over the vision service at `address`, and the vision rung of its `see` chain.
-async fn modes_over(address: String) -> (Vec<ModeInfo>, ChainRung) {
-  let service = service_on(Some(address), None, None).await;
+/// The agent's rung of the `see` chain a service over the gateway at `address` answers.
+async fn agent_rung(address: String) -> (Vec<ModeInfo>, ChainRung) {
+  let service = service_on(Some(address), None).await;
   let modes = service.client().modes().await.unwrap();
   let see = modes.iter().find(|m| m.mode == "see").unwrap();
   let rung = see.chain[0].clone();
@@ -540,22 +503,47 @@ async fn modes_over(address: String) -> (Vec<ModeInfo>, ChainRung) {
 }
 
 #[tokio::test]
-async fn the_modes_answer_each_chain_with_the_vision_service_s_state() {
-  let (modes, rung) = modes_over(stand_in(counting()).await.0).await;
+async fn the_modes_answer_each_chain_with_the_agent_s_standing() {
+  let (modes, rung) = agent_rung(stand_in(counting()).await.0).await;
   assert_eq!(modes.len(), 3);
   let see = modes.iter().find(|m| m.mode == "see").unwrap();
   assert_eq!(see.chain.last().unwrap().name, "caller");
-  assert_eq!(rung.name, "vision");
-  assert_eq!(rung.state, "ready", "{rung:?}");
-  assert!(rung.reason.is_none(), "{rung:?}");
-
-  let (_, rung) = modes_over(stand_in_serving(counting(), &["another-model"]).await.0).await;
-  assert_eq!(rung.state, "down", "{rung:?}");
-  assert_eq!(rung.reason.as_deref(), Some("the vision service serves no model qwen4-35b-a3b-compact"));
+  assert_eq!((rung.name.as_str(), rung.state.as_str()), ("agent", "ready"), "{rung:?}");
+  assert_eq!(rung.model.as_deref(), Some(ANSWERING));
 
   let (_socket, address) = silent();
-  let (_, rung) = modes_over(address).await;
+  let (_, rung) = agent_rung(address).await;
   assert_eq!(rung.state, "down", "{rung:?}");
+}
+
+const RESTS: &str =
+  "the feature picture-reader is switched off. An administrator picks its agent in the console.";
+
+#[tokio::test]
+async fn a_resting_agent_leaves_the_service_ready_and_its_sentence_on_the_look() {
+  let address = refusing(StatusCode::CONFLICT, "function-off", RESTS).await;
+  let service = service_on(Some(address), None).await;
+  let client = service.client();
+  let health = client.health().await.unwrap();
+  assert!(health.ready, "{health:?}");
+  let modes = client.modes().await.unwrap();
+  assert_eq!(modes[0].chain[0].state, "unconfigured");
+  assert_eq!(modes[0].chain[0].reason.as_deref(), Some(RESTS));
+
+  let look = see(&service, NewOptions::default()).await;
+  assert_eq!(look.state, "failed");
+  let why = look.error.unwrap();
+  assert!(why.contains(RESTS), "{why}");
+
+  let handed = see(
+    &service,
+    NewOptions {
+      hand_off: Some(true),
+      ..NewOptions::default()
+    },
+  )
+  .await;
+  assert_eq!(rungs(&handed), [("agent", "failed"), ("caller", "handed-off")]);
 }
 
 /// The store's upload folder made unreadable, so the store cannot be read again.
@@ -573,8 +561,8 @@ fn open_store(dir: &std::path::Path) {
 }
 
 #[tokio::test]
-async fn a_service_stands_ready_over_a_vision_service_and_with_no_backend_set_up_at_all() {
-  for service in [service().await, service_without_backends().await] {
+async fn a_service_stands_ready_over_an_agent_and_with_no_gateway_key_at_all() {
+  for service in [service().await, service_on(None, None).await] {
     let health = service.client().health().await.unwrap();
     assert!(health.ready, "{health:?}");
     assert!(health.reason.is_none(), "{health:?}");
@@ -583,9 +571,10 @@ async fn a_service_stands_ready_over_a_vision_service_and_with_no_backend_set_up
 }
 
 #[tokio::test]
-async fn a_service_whose_backends_cannot_be_reached_answers_not_ready_and_still_takes_the_look() {
-  let (service, _socket) = service_with_vision_nobody_answers().await;
-  let client = EyeClient::new(&service.base).with_token(&service.token);
+async fn a_service_whose_gateway_cannot_be_reached_answers_not_ready_and_still_takes_the_look() {
+  let (_socket, address) = silent();
+  let service = service_on(Some(address), None).await;
+  let client = service.client();
   let health = client.health().await.unwrap();
   assert!(!health.ready, "{health:?}");
   assert!(
@@ -631,22 +620,25 @@ async fn a_store_that_cannot_be_read_refuses_a_look_with_the_wait() {
 }
 
 #[tokio::test]
-async fn an_answer_cut_before_its_json_document_fails_its_rung_and_the_next_answers() {
-  let (address, _) = stand_in(chat("```json\n", "length")).await;
-  let service = service_on(Some(address), Some(chat("```json\n{\"people\": []}\n```", "stop")), None).await;
+async fn an_answer_cut_before_its_json_document_fails_its_rung() {
+  let (service, _) = service_asking(chat("```json\n", "length")).await;
   let look = see(&service, json_format()).await;
-  assert_eq!(look.state, "done", "{:?}", look.error);
-  assert_eq!(look.chain[0].state, "failed");
+  assert_eq!(look.state, "failed");
   assert_eq!(look.chain[0].reason.as_deref(), Some("the answer holds no JSON document"));
+}
+
+#[tokio::test]
+async fn an_answer_holding_a_fenced_json_document_is_answered_with_the_document_alone() {
+  let (service, _) = service_asking(chat("```json\n{\"people\": []}\n```", "stop")).await;
+  let look = see(&service, json_format()).await;
   let answer = look.answer.unwrap();
-  assert_eq!(answer.text, "{\"people\": []}");
-  assert_eq!(answer.format, "json");
+  assert_eq!((answer.text.as_str(), answer.format.as_str()), ("{\"people\": []}", "json"));
   assert!(!answer.truncated);
 }
 
 #[tokio::test]
 async fn an_answer_cut_with_words_is_kept_and_marked_at_its_cap() {
-  let (service, _) = service_vision(chat("half a receipt", "length")).await;
+  let (service, _) = service_asking(chat("half a receipt", "length")).await;
   let look = see(&service, NewOptions::default()).await;
   assert_eq!(look.state, "done", "{:?}", look.error);
   let answer = look.answer.unwrap();
@@ -661,7 +653,7 @@ async fn an_answer_cut_with_words_is_kept_and_marked_at_its_cap() {
 
 #[tokio::test]
 async fn a_json_answer_cut_where_it_still_reads_is_kept() {
-  let (service, _) = service_vision(chat("[{\"people\": []}]", "length")).await;
+  let (service, _) = service_asking(chat("[{\"people\": []}]", "length")).await;
   let look = see(&service, json_format()).await;
   assert_eq!(look.state, "done", "{:?}", look.error);
   let answer = look.answer.unwrap();
@@ -672,7 +664,7 @@ async fn a_json_answer_cut_where_it_still_reads_is_kept() {
 
 #[tokio::test]
 async fn an_answer_cut_with_no_words_fails_its_rung() {
-  let (service, _) = service_vision(chat("", "length")).await;
+  let (service, _) = service_asking(chat("", "length")).await;
   let look = see(&service, NewOptions::default()).await;
   assert_eq!(look.state, "failed");
   assert_eq!(look.chain[0].state, "failed");
@@ -681,7 +673,7 @@ async fn an_answer_cut_with_no_words_fails_its_rung() {
 }
 
 #[tokio::test]
-async fn a_read_look_asks_the_vision_service_for_the_default_cap_or_the_one_it_was_given() {
+async fn a_read_look_asks_the_agent_for_the_default_cap_or_the_one_it_was_given() {
   for (options, expected) in [
     (NewOptions::default(), 4096),
     (
@@ -692,13 +684,16 @@ async fn a_read_look_asks_the_vision_service_for_the_default_cap_or_the_one_it_w
       2000,
     ),
   ] {
-    let (address, received) = stand_in(chat("the page's text", "stop")).await;
-    let service = service_on(Some(address), None, None).await;
+    let (service, received) = service_asking(chat("the page's text", "stop")).await;
     let look = read(&service, options).await;
     assert_eq!(look.state, "done", "{:?}", look.error);
     assert_eq!(look.options.max_tokens, expected);
     let asked = received.lock().unwrap();
     assert_eq!(asked[0]["max_tokens"], serde_json::json!(expected));
+    assert_eq!(asked[0]["model"], "agent:picture-reader");
+    for unsent in ["chat_template_kwargs", "reasoning", "timings_per_token"] {
+      assert!(asked[0].get(unsent).is_none(), "{unsent} is the agent's setting: {}", asked[0]);
+    }
   }
 }
 
@@ -736,8 +731,7 @@ async fn a_multi_page_read_keeps_a_page_cut_at_its_cap() {
       })
     }
   });
-  let (address, _) = stand_in(reply).await;
-  let service = service_on(Some(address), None, None).await;
+  let (service, _) = service_asking(reply).await;
   let client = EyeClient::new(&service.base).with_token(&service.token);
   let first = client.upload(png(), "image/png").await.unwrap();
   let second = client.upload(png(), "image/png").await.unwrap();
@@ -778,28 +772,17 @@ async fn a_multi_page_read_keeps_a_page_cut_at_its_cap() {
 
 #[tokio::test]
 async fn a_look_that_did_not_ask_for_the_hand_off_fails_with_every_rung_s_reason() {
-  let (service, _) = service_vision(chat("", "stop")).await;
+  let (service, _) = service_asking(chat("", "stop")).await;
   let look = see(&service, NewOptions::default()).await;
   assert_eq!(look.state, "failed");
   assert_eq!(
     look.error.as_deref(),
     Some(
-      "every backend of the chain failed: vision failed: the engine answered no words; caller skipped: the \
+      "every backend of the chain failed: agent failed: the engine answered no words; caller skipped: the \
        look did not ask for the caller's hand-off"
     )
   );
   assert!(look.answer.is_none());
-}
-
-/// A service over one stand-in vision service answering `vision_says` and a stand-in OpenRouter, with what
-/// the vision service is sent kept.
-async fn vision_and_openrouter(vision_says: Reply) -> (Service, Received) {
-  let (address, received) = stand_in(vision_says).await;
-  (service_on(Some(address), Some(chat("from openrouter", "stop")), None).await, received)
-}
-
-fn asked_of_openrouter(service: &Service) -> Vec<Value> {
-  service.openrouter.as_ref().unwrap().lock().unwrap().clone()
 }
 
 /// A chain report as each rung's backend and state, in its order.
@@ -807,128 +790,10 @@ fn rungs(look: &Look) -> Vec<(&str, &str)> {
   look.chain.iter().map(|entry| (entry.backend.as_str(), entry.state.as_str())).collect()
 }
 
-fn on_backend(word: &str) -> NewOptions {
-  NewOptions {
-    backend: Some(word.into()),
-    ..NewOptions::default()
-  }
-}
-
-#[tokio::test]
-async fn a_look_naming_no_backend_walks_the_settings_order() {
-  let (service, vision) = vision_and_openrouter(chat("", "stop")).await;
-  let look = see(&service, NewOptions::default()).await;
-  assert_eq!(rungs(&look), [("vision", "failed"), ("openrouter", "answered")]);
-  assert_eq!(vision.lock().unwrap().len(), 1);
-  assert_eq!(asked_of_openrouter(&service)[0]["model"], "qwen/qwen3.7-flash");
-  assert_eq!(asked_of_openrouter(&service)[0]["reasoning"], serde_json::json!({"enabled": false}));
-}
-
-#[tokio::test]
-async fn a_look_naming_openrouter_asks_no_vision_service() {
-  let (service, vision) = vision_and_openrouter(counting()).await;
-  let look = see(&service, on_backend("openrouter")).await;
-  assert_eq!(look.state, "done", "{:?}", look.error);
-  assert_eq!(rungs(&look), [("openrouter", "answered")]);
-  assert_eq!(look.options.backend.as_deref(), Some("openrouter"));
-  assert!(vision.lock().unwrap().is_empty());
-  assert_eq!(asked_of_openrouter(&service)[0]["model"], "qwen/qwen3.7-flash");
-}
-
-#[tokio::test]
-async fn a_look_naming_a_model_alone_asks_openrouter_for_it() {
-  let (service, vision) = vision_and_openrouter(counting()).await;
-  let options = NewOptions {
-    model: Some("qwen/qwen4-35b-a3b".into()),
-    ..NewOptions::default()
-  };
-  let look = see(&service, options).await;
-  assert_eq!(look.state, "done", "{:?}", look.error);
-  assert!(vision.lock().unwrap().is_empty());
-  assert_eq!(asked_of_openrouter(&service)[0]["model"], "qwen/qwen4-35b-a3b");
-  assert_eq!(look.backend.as_ref().unwrap().model.as_deref(), Some("qwen/qwen4-35b-a3b"));
-  assert_eq!(look.chain[0].model.as_deref(), Some("qwen/qwen4-35b-a3b"));
-}
-
-#[tokio::test]
-async fn a_look_naming_vision_does_not_fall_through_to_openrouter() {
-  let (service, vision) = vision_and_openrouter(chat("", "stop")).await;
-  let look = see(&service, on_backend("vision")).await;
-  assert_eq!(look.state, "failed");
-  assert_eq!(rungs(&look), [("vision", "failed"), ("caller", "skipped")]);
-  assert_eq!(vision.lock().unwrap().len(), 1);
-  assert!(asked_of_openrouter(&service).is_empty());
-}
-
-#[tokio::test]
-async fn a_look_naming_a_backend_the_settings_do_not_offer_says_why_it_was_skipped() {
-  let (address, vision) = stand_in(counting()).await;
-  let off = service_on(Some(address), None, None).await;
-  let look = see(&off, on_backend("openrouter")).await;
-  assert_eq!(look.state, "failed");
-  assert_eq!(rungs(&look), [("openrouter", "skipped"), ("caller", "skipped")]);
-  assert_eq!(
-    look.chain[0].reason.as_deref(),
-    Some("OpenRouter is switched off in the settings (hosted.openrouter.enabled)")
-  );
-  assert!(vision.lock().unwrap().is_empty());
-
-  let no_vision = service_on(None, Some(chat("from openrouter", "stop")), None).await;
-  let look = see(&no_vision, on_backend("vision")).await;
-  assert_eq!(look.state, "failed");
-  assert_eq!(rungs(&look), [("vision", "skipped"), ("caller", "skipped")]);
-  assert_eq!(look.chain[0].reason.as_deref(), Some("no vision service is named in the settings"));
-  assert!(asked_of_openrouter(&no_vision).is_empty());
-}
-
-#[tokio::test]
-async fn a_multi_page_read_asks_the_named_model_for_every_page() {
-  let (service, vision) = vision_and_openrouter(counting()).await;
-  let client = EyeClient::new(&service.base).with_token(&service.token);
-  let first = client.upload(png(), "image/png").await.unwrap();
-  let second = client.upload(png(), "image/png").await.unwrap();
-  let look = client
-    .create(
-      &NewLook {
-        options: NewOptions {
-          model: Some("qwen/qwen4-35b-a3b".into()),
-          ..NewOptions::default()
-        },
-        ..new_look(
-          Mode::Read,
-          "what is written?",
-          vec![
-            SourceRef::Upload {
-              upload_id: first.id,
-            },
-            SourceRef::Upload {
-              upload_id: second.id,
-            },
-          ],
-        )
-      },
-      30_000,
-    )
-    .await
-    .unwrap();
-  assert_eq!(look.state, "done", "{:?}", look.error);
-  assert_eq!(look.pages.unwrap().len(), 2);
-  assert!(vision.lock().unwrap().is_empty());
-  let asked = asked_of_openrouter(&service);
-  assert_eq!(asked.len(), 2);
-  assert!(asked.iter().all(|body| body["model"] == "qwen/qwen4-35b-a3b"), "{asked:?}");
-}
-
 /// One call of the tool host's to `eye/see` at a picture on disk, under a session record whose labels are `labels`.
 async fn tool_see(service: &Service, labels: Value) -> (Value, String) {
-  tool_see_asking(service, serde_json::json!({}), labels).await
-}
-
-/// `tool_see` with the arguments of `more` named beside the path and the question.
-async fn tool_see_asking(service: &Service, more: Value, labels: Value) -> (Value, String) {
   let path = picture(service);
-  let mut arguments = serde_json::json!({"path": path, "question": "who is shown?"});
-  arguments.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+  let arguments = serde_json::json!({"path": path, "question": "who is shown?"});
   (tool_call(service, "eye/see", arguments, labels).await, path)
 }
 
@@ -960,7 +825,7 @@ async fn every_tool_answer_is_one_the_output_schema_accepts() {
   let kept: Value = serde_json::from_str(include_str!("../look.json")).unwrap();
   let schema = jsonschema::validator_for(&kept).unwrap();
   let answering = service_running(counting(), "/usr/bin/ffmpeg").await;
-  let (handing, _) = service_vision(chat("", "stop")).await;
+  let (handing, _) = service_asking(chat("", "stop")).await;
   let clip = answering.dir.join("clip.mp4");
   crate::ground::make_clip(&clip);
   let clip = std::fs::canonicalize(&clip).unwrap().to_string_lossy().to_string();
@@ -969,17 +834,17 @@ async fn every_tool_answer_is_one_the_output_schema_accepts() {
   let question = "who is shown?";
 
   let answers = [
-    ("see", "vision", tool_see(&answering, shell.clone()).await.0),
+    ("see", "agent", tool_see(&answering, shell.clone()).await.0),
     ("see", "caller", tool_see(&handing, chat_line).await.0),
     (
       "read",
-      "vision",
+      "agent",
       tool_call(&answering, "eye/read", serde_json::json!({"path": picture(&answering)}), shell.clone())
         .await,
     ),
     (
       "watch",
-      "vision",
+      "agent",
       tool_call(&answering, "eye/watch", serde_json::json!({"path": clip, "question": question}), shell)
         .await,
     ),
@@ -1000,19 +865,8 @@ async fn every_tool_answer_is_one_the_output_schema_accepts() {
 }
 
 #[tokio::test]
-async fn a_tool_call_naming_a_backend_and_a_model_asks_openrouter_for_it() {
-  let (service, vision) = vision_and_openrouter(counting()).await;
-  let more = serde_json::json!({"backend": "openrouter", "model": "qwen/qwen4-35b-a3b"});
-  let (answer, _) = tool_see_asking(&service, more, serde_json::json!({"line": "shell"})).await;
-  assert_eq!(answer["isError"], false, "{answer}");
-  assert_eq!(answer["structuredContent"]["options"]["backend"], "openrouter");
-  assert!(vision.lock().unwrap().is_empty());
-  assert_eq!(asked_of_openrouter(&service)[0]["model"], "qwen/qwen4-35b-a3b");
-}
-
-#[tokio::test]
 async fn an_agent_s_call_no_backend_answers_is_answered_with_the_picture_and_the_question() {
-  let (service, _) = service_vision(chat("", "stop")).await;
+  let (service, _) = service_asking(chat("", "stop")).await;
   let (answer, path) =
     tool_see(&service, serde_json::json!({"line": "chat", "reads": ["image", "pdf"]})).await;
   assert_eq!(answer["isError"], false, "{answer}");
@@ -1023,7 +877,7 @@ async fn an_agent_s_call_no_backend_answers_is_answered_with_the_picture_and_the
   let text = answer["content"][0]["text"].as_str().unwrap();
   assert!(text.contains("Question: who is shown?\n"), "{text}");
   assert!(text.contains(&format!("Source: {path} (image/png)\n")), "{text}");
-  assert!(text.contains("- vision failed: the engine answered no words\n"), "{text}");
+  assert!(text.contains("- agent failed: the engine answered no words\n"), "{text}");
   assert_eq!(
     answer["content"][1],
     serde_json::json!({
@@ -1036,7 +890,7 @@ async fn an_agent_s_call_no_backend_answers_is_answered_with_the_picture_and_the
 
 #[tokio::test]
 async fn a_shell_s_call_no_backend_answers_is_refused_with_every_rung_s_reason() {
-  let (service, _) = service_vision(chat("", "stop")).await;
+  let (service, _) = service_asking(chat("", "stop")).await;
   let (answer, _) = tool_see(&service, serde_json::json!({"line": "shell"})).await;
   assert_eq!(answer["isError"], true, "{answer}");
   let text = answer["content"][0]["text"].as_str().unwrap();
@@ -1106,7 +960,7 @@ async fn a_korean_question_reaches_the_model_in_english_and_asks_for_a_korean_an
     serde_json::json!({"choices": [{"message": {"content": "an answer"}, "finish_reason": "stop"}]})
   });
   let (address, _) = stand_in(reply).await;
-  let service = service_on(Some(address), None, Some(gate)).await;
+  let service = service_on(Some(address), Some(gate)).await;
   let client = EyeClient::new(&service.base).with_token(&service.token);
   let upload = client.upload(png(), "image/png").await.unwrap();
   let look = client
@@ -1133,7 +987,7 @@ async fn a_question_goes_as_written_where_no_gate_answers() {
     serde_json::json!({"choices": [{"message": {"content": "an answer"}, "finish_reason": "stop"}]})
   });
   let (address, _) = stand_in(reply).await;
-  let service = service_on(Some(address), None, Some(nowhere)).await;
+  let service = service_on(Some(address), Some(nowhere)).await;
   let client = EyeClient::new(&service.base).with_token(&service.token);
   let upload = client.upload(png(), "image/png").await.unwrap();
   let look = client
@@ -1384,7 +1238,7 @@ fn make_sound_clip(video: &std::path::Path) {
 /// A service that watches videos, its speech read through `hub`, with what its model is sent kept.
 async fn watching(hub: Option<String>) -> (Service, Received) {
   let (address, received) = stand_in(counting()).await;
-  let service = service_built(Some(address), None, None, Some("/usr/bin/ffmpeg"), hub).await;
+  let service = service_built(Some(address), None, Some("/usr/bin/ffmpeg"), hub).await;
   (service, received)
 }
 

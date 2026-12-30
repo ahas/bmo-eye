@@ -180,8 +180,6 @@ fn asked(ground: Option<&Ground>, call: &Value) -> Result<NewLook, String> {
 fn asked_options(mode: Mode, args: &Value, session: &Value) -> NewOptions {
   let every_mode = NewOptions {
     hand_off: Some(asks_hand_off(mode, session)),
-    backend: args["backend"].as_str().map(str::to_string),
-    model: args["model"].as_str().map(str::to_string),
     ..NewOptions::default()
   };
   match mode {

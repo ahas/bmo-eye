@@ -1,45 +1,32 @@
 # The engines the vision unit looks through
 
-bmo-eye holds no model of its own. It looks through the vision service its settings name, an OpenAI-compatible
-chat server that reads pictures, then through the hosted backends, and it reads a video's speech on the CPU of a
-node reached through the jake hub. This document states what that service must offer, how a picture reaches it,
-and where the vision unit itself stands.
+bmo-eye holds no model of its own. It asks the model gateway for the agent agency keeps for reading pictures,
+and it reads a video's speech on the CPU of a node reached through the jake hub. This document states what is
+asked, how a picture reaches it, and where the vision unit itself stands.
 
-## The vision service
+## The picture reader
 
-The settings' `[vision]` section names one service: the `address` its API answers on through `/v1`, the `model`
-it serves and the `key_file` holding its bearer key. No service is named by default: with no `[vision]` section
-every look starts at the hosted backends.
+A look is one OpenAI chat completion of the model `agent:picture-reader`, sent to the gateway the settings'
+`[gateway]` section names (`address`, `key_file`; by default the gateway on this machine under its own key).
+Which provider and model answer, whether it thinks and what stands in when it fails are that agent's settings,
+picked in the console; the unit names no model. `GET /v1/models/agent:picture-reader` says which model would
+answer now, or why none would.
 
-The service answers OpenAI's `/v1/chat/completions` with a vision-language model, and `/v1/models` is where
-`GET /modes` reads whether it serves the model the settings name. Which node stands behind it, how many there
-are, and how a look is queued and placed among them are the service's own: the unit holds no node list, sends
-each look to the service alone, and records no node in the look (`docs/modes.md`). What a picture costs there in
-tokens and in time is likewise its own, and nothing of this unit is installed on it.
+## How a picture reaches it
 
-## How a picture reaches the service
+bmo-eye sends a picture as OpenAI's `image_url` part, a `data:` URL of the file as it stands.
 
-A caller sends a picture as OpenAI's `image_url` part — a `data:` URL, an `http(s)` URL, or a path the service
-itself reaches — or as an Anthropic image block. bmo-eye sends a `data:` URL, base64 of the file as it stands,
-and the request body reaches the model unchanged.
+**`max_tokens` is set:** the answer's length is the caller's to bound, and a document's transcription needs the
+room. A `read` look writes 4096 tokens by default, 8192 at most through `maxTokens`; `see` and `watch` write
+600. An answer that reaches its cap with words written still answers: the text is kept and marked `truncated`,
+not failed.
 
-Two settings are not optional:
-
-- **Thinking is off:** `chat_template_kwargs.enable_thinking` is `false`. A model that leaves it on spends
-  its answer on the thought and returns no answer at all. The field is the vision service's own: OpenRouter
-  ignores it, and is asked with its own `reasoning` setting turned off instead (`docs/api.md`, 「The chain
-  report」).
-- **`max_tokens` is set:** the answer's length is the caller's to bound, and a document's transcription
-  needs the room. A `read` look writes 4096 tokens by default, 8192 at most through `maxTokens`; `see` and
-  `watch` write 600. A service that reaches its cap with words written still answers: the text is kept and
-  marked `truncated`, not failed.
-
-A look waits for the service's answer however long it takes; a caller holds the route open with `waitMs` and
-reads the look again until it ends.
+A look waits for the answer however long it takes; a caller holds the route open with `waitMs` and reads the
+look again until it ends.
 
 ## The speech workbench
 
-Three things a look needs that the vision service does not give:
+Three things a look needs that the picture reader does not give:
 
 | What | Where | Card | Why there |
 |---|---|---|---|
@@ -48,7 +35,7 @@ Three things a look needs that the vision service does not give:
 | `yt-dlp` | the service's machine, `~/.local/share/bmo/data/eye/venv` | none | fetching a YouTube link or a video page's file |
 
 Speech is read on the node's CPU: 81 s for a 66 s clip and 537 s for an 11 min 32 s one, as measured. It
-takes no card and no VRAM, so a video's speech never competes with the vision service. It does take the
+takes no card and no VRAM, so a video's speech never competes with the picture reader. It does take the
 node's cores and RAM beside whatever else lives there, so a long video is read at the speed the node has
 spare.
 
@@ -67,9 +54,8 @@ reads the transcript back.
 | the release | `~/.local/share/bmo-eye/deploy`, the one path every caller uses |
 | the settings | the file `BMO_EYE_SETTINGS` names, else `eye/settings.toml` under `BMO_DATA_DIR` (`~/.local/share/bmo/data/eye/settings.toml`, linked into the release); with neither variable, or no file there, or with no `listen`, `root` or `token_file` in it, the service does not start |
 | its store | `~/.local/share/bmo/data/eye/`, SQLite and the uploads' bytes |
-| the vision service | the address the settings' `[vision]` section names, none by default, its model and the bearer key in the same section |
+| the model gateway | the settings' `gateway.address`, `http://127.0.0.1:18030` by default, its key in the file `gateway.key_file` names, `~/.local/share/bmo/data/env/llm-gateway.key` by default |
 | the speech node | the hub agent `speech.agent` names, through the jake hub's control API |
-| OpenRouter | `https://openrouter.ai/api/v1`, the settings' `hosted.openrouter.address`; the key in `~/.local/share/bmo/data/env/openrouter.key`; the model the settings' `hosted.openrouter.model` names, none by default, and with the rung on and no model named the service does not start |
 | the gate | the settings' `gate.address`, none by default, and its token in the file `gate.token_file` names, `~/.local/share/bmo/data/env/gate.token` by default |
 
 The service needs no GPU, no VRAM and no card turn. A look is answered by the first backend of its chain that
@@ -109,7 +95,7 @@ token when it refuses that key with 401 or 403; with no key, under the token.
 ## What this set does not do
 
 - **Precise OCR of a hard page.** A folded, handwritten or low-resolution page is read worse than a clean
-  scan, and how much worse is the model the vision service serves.
+  scan, and how much worse is the picture reader's model.
 - **A long video at a high frame rate.** `maxFrames` bounds the frames one look sends, so a minute of video
   is answered from a handful of frames, not sixty.
-- **Speech through the vision service.** It reads pictures and text only; the speech is the speech node's CPU.
+- **Speech through the picture reader.** It reads pictures and text only; the speech is the speech node's CPU.
