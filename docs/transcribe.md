@@ -71,8 +71,8 @@ in place of it. A text page with no picture never calls the engine.
 A page without a text layer is drawn as a picture with `pdftoppm` at `--dpi` (300 by default), which
 applies the page's declared `/Rotate`; a document that is itself a picture is used as it stands. It is
 sent no larger than `--max-side` (2400 by default): the picture reader's model keeps about 300
-tokens of a picture, so nothing above that is seen. The page is asked for `--max-tokens` (4096) with
-of the picture reader (`docs/engines.md`).
+tokens of a picture, so nothing above that is seen. The page is asked of the picture reader (`docs/engines.md`) for
+at most `--max-tokens` (4096); thinking is the agent's setting.
 
 ### Which way up a page stands
 
