@@ -9,7 +9,7 @@ name = "bmo-eye"
 languages = ["cargo"]
 
 [check]
-quick = ["layout", "dependencies", "korean", "cargo-profile", "shared-versions"]
+quick = ["layout", "dependencies", "korean", "cargo-profile", "shared-versions", "tailored"]
 korean_ledger = "korean-ledger.json"
 # The base libraries: bmo-app-transport, whose road a call to a unit standing on this machine takes, and
 # bmo-chain, the client of the account service.
