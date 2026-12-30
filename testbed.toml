@@ -7,6 +7,9 @@ name = "bmo-eye"
 # The workspace's crates and the repository's own tests under tests/, which walk the routes against a
 # stand-in model gateway.
 languages = ["cargo"]
+# The tests make their video samples with ffmpeg, the service they start probes them with ffprobe, and it draws
+# document pages with pdftoppm.
+programs = ["ffmpeg", "ffprobe", "pdftoppm"]
 
 [check]
 quick = ["layout", "dependencies", "korean", "cargo-profile", "shared-versions", "tailored"]
