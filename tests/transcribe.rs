@@ -55,7 +55,17 @@ async fn failing_on_pages() -> (String, Marked) {
 const DRIVER: &str = r#"
 import json, sys, tempfile
 from pathlib import Path
+# What is sent is under test, not the picture: no imaging library is needed.
+sys.modules["PIL"] = None
+from transcribing import engine
 from transcribing.engine import BackendPool, ReadError, ask_engine, check_engines, load_backends
+
+def probe_picture(work):
+    path = work / "probe.png"
+    path.write_bytes(b"probe")
+    return path
+
+engine.make_probe_picture = probe_picture
 
 backends, _ = load_backends(sys.argv[1], sys.argv[2] == "hosted")
 backends, _ = check_engines(backends, 60)
