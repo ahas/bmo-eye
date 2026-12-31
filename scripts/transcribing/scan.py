@@ -327,6 +327,9 @@ def convert_office(source: Path, target: Path, run_dir: Path) -> str | None:
                 "--norestore", "--convert-to", "pdf", "--outdir", str(work), str(plain)]
         try:
             done = subprocess.run(argv, capture_output=True, timeout=CONVERT_TIMEOUT, env=env, cwd=work)
+        except FileNotFoundError:
+            return ("soffice is not installed: the libreoffice-core, libreoffice-writer, libreoffice-calc "
+                    "and libreoffice-impress packages bring it")
         except (OSError, subprocess.TimeoutExpired) as exc:
             return f"soffice: {type(exc).__name__}: {exc}"
         made = work / "in.pdf"

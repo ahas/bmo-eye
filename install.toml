@@ -31,10 +31,16 @@ what = "Draws a document's pages as pictures and reads their text layers for scr
 
 [[needs]]
 program = "soffice"
+name = "LibreOffice"
+optional = true
+mend = "sudo apt-get install -y libreoffice-core libreoffice-writer libreoffice-calc libreoffice-impress"
 what = "Turns Word, Excel, PowerPoint and Hangul documents into PDF for scripts/transcribe.py; the libreoffice-core, libreoffice-writer, libreoffice-calc and libreoffice-impress packages."
 
 [[needs]]
 check = "dpkg -s libreoffice-h2orestart default-jre-headless >/dev/null 2>&1"
+name = "LibreOffice's Hangul filter"
+optional = true
+mend = "sudo apt-get install -y libreoffice-h2orestart default-jre-headless"
 what = "Lets LibreOffice open HWP and HWPX documents, which it does through a Java filter; the libreoffice-h2orestart and default-jre-headless packages."
 
 [[needs]]

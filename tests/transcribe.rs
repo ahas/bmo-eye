@@ -123,3 +123,32 @@ async fn under_allow_hosted_the_last_way_alone_leaves_the_mark_off() {
   assert_eq!(read.last().map(String::as_str), Some("The page's own words."), "{read:?}");
   assert_eq!(*marked.lock().unwrap(), [true, true, true, false], "standing, probe, page, hosted page");
 }
+
+const CONVERT: &str = r#"
+import os, sys
+from pathlib import Path
+sys.modules["PIL"] = None
+from transcribing.scan import convert_office
+
+work = Path(sys.argv[1])
+(work / "letter.docx").write_bytes(b"letter")
+# A PATH holding no soffice.
+os.environ["PATH"] = str(work)
+print(convert_office(work / "letter.docx", work / "letter.pdf", work))
+"#;
+
+#[test]
+fn an_office_document_without_libreoffice_names_the_packages_that_bring_it() {
+  let dir = Scratch::new("transcribe-no-soffice");
+  let ran = Command::new("python3")
+    .args(["-c", CONVERT])
+    .arg(&*dir)
+    .env("PYTHONPATH", Path::new(env!("CARGO_MANIFEST_DIR")).join("scripts"))
+    .env("PYTHONDONTWRITEBYTECODE", "1")
+    .output()
+    .unwrap();
+
+  assert!(ran.status.success(), "{}", String::from_utf8_lossy(&ran.stderr));
+  let said = String::from_utf8_lossy(&ran.stdout);
+  assert!(said.contains("libreoffice-writer"), "{said}");
+}
